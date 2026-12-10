@@ -1,4 +1,5 @@
 import { springApi } from "@/services/api/client"
+import { adminAuthHeaders } from "@/services/admin/adminService"
 import { ApiResponse, KycApplicationData, KycStatusResponse } from "@/types"
 
 export interface KycUploadResult {
@@ -138,7 +139,8 @@ export const kycService = {
   // ── 6. Admin: Retrieve compliance review queue ───────────────────────────
   async getAdminApplications(status = "ALL"): Promise<KycApplicationData[]> {
     const res = await springApi.get<ApiResponse<KycApplicationData[]>>(
-      `/kyc/admin/applications?status=${encodeURIComponent(status)}`
+      `/kyc/admin/applications?status=${encodeURIComponent(status)}`,
+      { headers: adminAuthHeaders() }
     )
     return res.data?.data || []
   },
@@ -147,7 +149,8 @@ export const kycService = {
   async reviewApplication(applicationId: string, review: KycReviewPayload): Promise<KycApplicationData> {
     const res = await springApi.post<ApiResponse<KycApplicationData>>(
       `/kyc/admin/applications/${encodeURIComponent(applicationId)}/review`,
-      review
+      review,
+      { headers: adminAuthHeaders() }
     )
     if (!res.data?.success || !res.data.data) {
       throw new Error(res.data?.message || "Review decision failed")

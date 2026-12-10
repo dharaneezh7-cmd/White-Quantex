@@ -10,6 +10,7 @@ import {
 import "./app/globals.css"
 import { Providers } from "./components/providers"
 import { PageLoadingFallback } from "./components/common/PageLoader"
+import { MessagePushListener } from "./components/common/MessagePushListener"
 
 const THEME_SCRIPT = `
 (function(){
@@ -48,6 +49,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 export default function Root() {
   return (
     <Suspense fallback={<PageLoadingFallback />}>
+      <MessagePushListener />
       <Outlet />
     </Suspense>
   )

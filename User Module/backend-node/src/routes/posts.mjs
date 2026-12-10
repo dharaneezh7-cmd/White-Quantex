@@ -7,7 +7,7 @@ import { Bookmark } from "../models/Bookmark.mjs"
 import { Notification } from "../models/Notification.mjs"
 import { Member } from "../models/Member.mjs"
 import { Follow } from "../models/Follow.mjs"
-import { authMiddleware, requireAuth } from "../middleware/auth.mjs"
+import { authMiddleware, requireAuth, isVerifiedAdmin } from "../middleware/auth.mjs"
 import { recommendationService } from "../services/recommendationService.mjs"
 import { escapeRegex, sanitizeHtml } from "../utils/security.mjs"
 
@@ -131,6 +131,18 @@ router.get("/", async (req, res) => {
     const search = req.query.query
     const authorId = req.query.authorId
     const userId = req.user?.id
+    if (post.communityId) {
+      const comm = await Community.findById(post.communityId).select("isPrivate createdByWqUserId members").lean()
+      if (comm?.isPrivate) {
+        const adminOk = await isVerifiedAdmin(req)
+        const isOwnerOrMember = Boolean(
+          userId && (comm.createdByWqUserId === userId || (comm.members || []).includes(userId))
+        )
+        if (!adminOk && !isOwnerOrMember) {
+          return res.status(403).json({ success: false, message: "This community is private." })
+        }
+      }
+    }
 
     // ── Build Base Visibility Filter ───────────────────────────────────────────
     let visibilityFilter
@@ -185,6 +197,24 @@ router.get("/", async (req, res) => {
 
     if (communityId && communityId !== "all") {
       filter.communityId = communityId
+    }
+
+    const adminOk = await isVerifiedAdmin(req)
+    if (!adminOk) {
+      const privateQuery = userId
+        ? { isPrivate: true, createdByWqUserId: { $ne: userId }, members: { $ne: userId } }
+        : { isPrivate: true }
+      const inaccessiblePrivateComms = await Community.find(privateQuery).select("_id").lean()
+      const inaccessibleCommIds = inaccessiblePrivateComms.map((c) => c._id.toString())
+      if (inaccessibleCommIds.length > 0) {
+        if (filter.communityId) {
+          if (inaccessibleCommIds.includes(filter.communityId)) {
+            filter.communityId = { $in: [] }
+          }
+        } else {
+          filter.communityId = { $nin: inaccessibleCommIds }
+        }
+      }
     }
 
     if (authorId) {
@@ -302,7 +332,18 @@ router.get("/suggested", async (req, res) => {
       query,
     })
 
-    const posts = result.posts
+    let posts = result.posts || []
+    const adminOk = await isVerifiedAdmin(req)
+    if (!adminOk && posts.length > 0) {
+      const privateQuery = userId
+        ? { isPrivate: true, createdByWqUserId: { $ne: userId }, members: { $ne: userId } }
+        : { isPrivate: true }
+      const inaccessiblePrivateComms = await Community.find(privateQuery).select("_id").lean()
+      if (inaccessiblePrivateComms.length > 0) {
+        const inaccessibleSet = new Set(inaccessiblePrivateComms.map((c) => c._id.toString()))
+        posts = posts.filter((p) => !p.communityId || !inaccessibleSet.has(String(p.communityId)))
+      }
+    }
 
     // Check user's likes and bookmarks for these posts
     let likedSet = new Set()
@@ -375,6 +416,18 @@ router.get("/suggested", async (req, res) => {
 router.get("/user/interest-profile", async (req, res) => {
   try {
     const userId = req.user?.id
+    if (post.communityId) {
+      const comm = await Community.findById(post.communityId).select("isPrivate createdByWqUserId members").lean()
+      if (comm?.isPrivate) {
+        const adminOk = await isVerifiedAdmin(req)
+        const isOwnerOrMember = Boolean(
+          userId && (comm.createdByWqUserId === userId || (comm.members || []).includes(userId))
+        )
+        if (!adminOk && !isOwnerOrMember) {
+          return res.status(403).json({ success: false, message: "This community is private." })
+        }
+      }
+    }
     if (!userId) {
       return res.json({
         success: true,
@@ -421,6 +474,18 @@ router.get("/user/interest-profile", async (req, res) => {
 router.post("/activity/batch", async (req, res) => {
   try {
     const userId = req.user?.id
+    if (post.communityId) {
+      const comm = await Community.findById(post.communityId).select("isPrivate createdByWqUserId members").lean()
+      if (comm?.isPrivate) {
+        const adminOk = await isVerifiedAdmin(req)
+        const isOwnerOrMember = Boolean(
+          userId && (comm.createdByWqUserId === userId || (comm.members || []).includes(userId))
+        )
+        if (!adminOk && !isOwnerOrMember) {
+          return res.status(403).json({ success: false, message: "This community is private." })
+        }
+      }
+    }
     if (!userId) {
       return res.json({ success: true, message: "Guest session skipped" })
     }
@@ -438,6 +503,18 @@ router.post("/activity/batch", async (req, res) => {
 router.post("/:id/activity", async (req, res) => {
   try {
     const userId = req.user?.id
+    if (post.communityId) {
+      const comm = await Community.findById(post.communityId).select("isPrivate createdByWqUserId members").lean()
+      if (comm?.isPrivate) {
+        const adminOk = await isVerifiedAdmin(req)
+        const isOwnerOrMember = Boolean(
+          userId && (comm.createdByWqUserId === userId || (comm.members || []).includes(userId))
+        )
+        if (!adminOk && !isOwnerOrMember) {
+          return res.status(403).json({ success: false, message: "This community is private." })
+        }
+      }
+    }
     if (!userId) {
       return res.json({ success: true, message: "Guest activity recorded" })
     }
@@ -471,6 +548,18 @@ router.get("/:id", async (req, res) => {
     }
 
     const userId = req.user?.id
+    if (post.communityId) {
+      const comm = await Community.findById(post.communityId).select("isPrivate createdByWqUserId members").lean()
+      if (comm?.isPrivate) {
+        const adminOk = await isVerifiedAdmin(req)
+        const isOwnerOrMember = Boolean(
+          userId && (comm.createdByWqUserId === userId || (comm.members || []).includes(userId))
+        )
+        if (!adminOk && !isOwnerOrMember) {
+          return res.status(403).json({ success: false, message: "This community is private." })
+        }
+      }
+    }
     const isAuthor = Boolean(userId && post.wqAuthorId === userId)
     let visibility = (post.visibility || "PUBLIC").toUpperCase()
     if (visibility === "FOLLOWERS") visibility = "PROTECTED"

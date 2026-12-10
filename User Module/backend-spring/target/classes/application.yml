@@ -30,3 +30,6 @@ app:
     refresh-expiration: 604800000
   cors:
     allowed-origins: ${FRONTEND_URL:http://localhost:7000}
+
+twelvedata:
+  api-key: ${TWELVE_DATA_API_KEY:}

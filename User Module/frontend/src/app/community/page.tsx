@@ -171,8 +171,9 @@ export function resolvePostAvatarInitials(post: Post, accountName: string): stri
 
 // Interactive Post Comments Component
 function PostCommentsSection({ postId }: { postId: string }) {
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { user: authUser } = useAuthStore()
+  const { user: authUser, isAuthenticated } = useAuthStore()
   const [commentText, setCommentText] = useState("")
 
   const { data: comments, isLoading } = useQuery({
@@ -201,6 +202,10 @@ function PostCommentsSection({ postId }: { postId: string }) {
 
   const handleAddComment = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!isAuthenticated || !authUser) {
+      navigate("/login")
+      return
+    }
     if (!commentText.trim() || addCommentMutation.isPending) return
     addCommentMutation.mutate(commentText.trim())
   }
@@ -281,7 +286,13 @@ function PostCommentsSection({ postId }: { postId: string }) {
                       {isCommentAuthor && (
                         <button
                           type="button"
-                          onClick={() => deleteCommentMutation.mutate(c.id)}
+                          onClick={() => {
+                            if (!isAuthenticated || !authUser) {
+                              navigate("/login")
+                              return
+                            }
+                            deleteCommentMutation.mutate(c.id)
+                          }}
                           disabled={deleteCommentMutation.isPending}
                           title="Delete comment"
                           className="p-0.5 rounded text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
@@ -311,7 +322,14 @@ export default function CommunityPage() {
   const companyTickerParam = searchParams.get("ticker")
   const companyNameParam = searchParams.get("company")
 
-  const { user: authUser } = useAuthStore()
+  const { user: authUser, isAuthenticated } = useAuthStore()
+  const requireAuthOrRedirect = (): boolean => {
+    if (!isAuthenticated || !authUser) {
+      navigate("/login")
+      return false
+    }
+    return true
+  }
   const currentUserId = authUser?.id || (authUser as any)?.wqUserId || "u-1"
   const currentUserDisplayName =
     authUser?.displayName ||
@@ -483,6 +501,7 @@ export default function CommunityPage() {
   }, [serverFollowingIds])
 
   const toggleFollowUser = async (userId: string) => {
+    if (!requireAuthOrRedirect()) return
     if (!userId) return
     const isCurrentlyFollowing = Boolean(
       followedUsersMap[userId] ||
@@ -543,7 +562,14 @@ export default function CommunityPage() {
   }
 
   useEffect(() => {
-    const handleOpenModal = () => setIsPostModalOpen(true)
+    const handleOpenModal = () => {
+      const { user, isAuthenticated: authed } = useAuthStore.getState()
+      if (!authed || !user) {
+        navigate("/login")
+        return
+      }
+      setIsPostModalOpen(true)
+    }
     const handleToggleMobileMenu = () => setIsMobileMenuOpen((prev) => !prev)
     const handleTabChange = (e: any) => {
       if (e.detail && (e.detail === "home" || e.detail === "communities" || e.detail === "people" || e.detail === "news")) {
@@ -557,7 +583,12 @@ export default function CommunityPage() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search)
       if (params.get("create") === "true") {
-        setIsPostModalOpen(true)
+        const { user, isAuthenticated: authed } = useAuthStore.getState()
+        if (!authed || !user) {
+          navigate("/login")
+        } else {
+          setIsPostModalOpen(true)
+        }
       }
       const tabParam = params.get("tab")
       if (tabParam === "home" || tabParam === "communities" || tabParam === "people" || tabParam === "news") {
@@ -776,6 +807,7 @@ export default function CommunityPage() {
 
   const handleEditPostSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!requireAuthOrRedirect()) return
     if (!editingPost) return
     if (!editContent.trim()) {
       setEditPostError("Post content cannot be empty.")
@@ -820,6 +852,7 @@ export default function CommunityPage() {
 
   const handleCreateCommunitySubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!requireAuthOrRedirect()) return
     if (!commName.trim()) {
       setCreateCommunityError("Community hub name is required.")
       return
@@ -844,6 +877,7 @@ export default function CommunityPage() {
   })
 
   const handleToggleLike = (postId: string, currentIsLiked: boolean) => {
+    if (!requireAuthOrRedirect()) return
     const isCurrentlyLiked = likedPostsMap[postId] !== undefined ? likedPostsMap[postId] : currentIsLiked
     const newIsLiked = !isCurrentlyLiked
 
@@ -868,6 +902,7 @@ export default function CommunityPage() {
   }
 
   const handleToggleBookmark = (postId: string, currentIsBookmarked: boolean) => {
+    if (!requireAuthOrRedirect()) return
     const isCurrentlyBookmarked = bookmarkedPostsMap[postId] !== undefined ? bookmarkedPostsMap[postId] : currentIsBookmarked
     const newIsBookmarked = !isCurrentlyBookmarked
 
@@ -889,6 +924,7 @@ export default function CommunityPage() {
 
   const handleCreatePostSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!requireAuthOrRedirect()) return
     if (!postContent.trim()) {
       setCreatePostError("Please write something before publishing.")
       return
@@ -912,6 +948,7 @@ export default function CommunityPage() {
   })
 
   const toggleJoinCommunity = (commId: string) => {
+    if (!requireAuthOrRedirect()) return
     const isCurrentlyJoined = Boolean(joinedCommunities[commId])
     setJoinedCommunities((prev) => ({ ...prev, [commId]: !isCurrentlyJoined }))
     joinCommunityMutation.mutate({ commId, isJoined: isCurrentlyJoined })
@@ -932,6 +969,7 @@ export default function CommunityPage() {
   })
 
   const markAllNotifsRead = () => {
+    if (!requireAuthOrRedirect()) return
     markAllNotifsMutation.mutate()
   }
 
@@ -1004,6 +1042,7 @@ export default function CommunityPage() {
   }, [rawNews, activeCompanyProfile?.ticker, newsCategoryFilter, newsSearchQuery])
 
   const toggleFollowCompany = (compKey: string) => {
+    if (!requireAuthOrRedirect()) return
     setFollowedCompanies((prev) => {
       const next = { ...prev, [compKey]: !prev[compKey] }
       try {
@@ -1039,6 +1078,7 @@ export default function CommunityPage() {
   }
 
   const handleStartCompanyPost = () => {
+    if (!requireAuthOrRedirect()) return
     if (activeCompanyProfile?.ticker) {
       setPostContent((prev) => (prev ? `${prev} $${activeCompanyProfile.ticker} ` : `$${activeCompanyProfile.ticker} `))
     }
@@ -1314,7 +1354,10 @@ export default function CommunityPage() {
 
           <Button
             size="sm"
-            onClick={() => setIsPostModalOpen(true)}
+            onClick={() => {
+              if (!requireAuthOrRedirect()) return
+              setIsPostModalOpen(true)
+            }}
             className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-full h-8 px-3.5 flex items-center gap-1.5 cursor-pointer shadow-sm transition-all duration-300"
           >
             <PlusSquare className="h-3.5 w-3.5 text-white" /> + Post
@@ -1490,7 +1533,10 @@ export default function CommunityPage() {
               </button>
 
               <button
-                onClick={() => setIsCreateCommunityModalOpen(true)}
+                onClick={() => {
+                  if (!requireAuthOrRedirect()) return
+                  setIsCreateCommunityModalOpen(true)
+                }}
                 title="Start a Community"
                 className={cn(
                   "w-full flex items-center text-[13.5px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-zinc-800/80 transition-colors cursor-pointer",
@@ -1612,7 +1658,10 @@ export default function CommunityPage() {
                   </div>
                   <Button
                     size="sm"
-                    onClick={() => setIsCreateCommunityModalOpen(true)}
+                    onClick={() => {
+                      if (!requireAuthOrRedirect()) return
+                      setIsCreateCommunityModalOpen(true)
+                    }}
                     className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-[8px] h-8 px-3 cursor-pointer shrink-0 flex items-center gap-1.5 shadow-sm"
                   >
                     <PlusSquare className="h-3.5 w-3.5" /> + Create Hub
@@ -1681,6 +1730,9 @@ export default function CommunityPage() {
                         comm.isOwner)
                     )
                     const isJoined = Boolean(joinedCommunities[comm.id] || comm.isJoined)
+                    const canAccessHub = Boolean(
+                      !comm.isPrivate || isOwner || isJoined || comm.hasAccess
+                    )
                     const ownerDisplayName = isOwner
                       ? `${currentUser.displayName || "You"} (You)`
                       : comm.ownerName || "Community Lead"
@@ -1744,6 +1796,7 @@ export default function CommunityPage() {
                               <button
                                 type="button"
                                 onClick={() => {
+                                  if (!requireAuthOrRedirect()) return
                                   if (confirm(`Are you sure you want to delete '${comm.name}'? This cannot be undone.`)) {
                                     deleteCommunityMutation.mutate(comm.id)
                                   }
@@ -1756,34 +1809,66 @@ export default function CommunityPage() {
                             )}
                           </div>
                           <div className="flex items-center gap-1.5">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => navigate(`/community/${comm.slug || comm.id}`)}
-                              className="h-7 px-2.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 rounded-[8px] cursor-pointer flex items-center gap-1"
-                              title="Open WhatsApp-style group chat"
-                            >
-                              <MessageSquare className="h-3 w-3" /> Group Chat
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant={isJoined || isOwner ? "outline" : "default"}
-                              onClick={() => {
-                                if (!isOwner) {
-                                  toggleJoinCommunity(comm.id)
-                                }
-                              }}
-                              className={cn(
-                                "h-7 px-3 text-[11px] font-bold rounded-[8px] cursor-pointer",
-                                isOwner
-                                  ? "border-amber-500/30 text-amber-600 dark:text-amber-400 bg-amber-500/5 cursor-default"
-                                  : isJoined
-                                  ? "border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-slate-300"
-                                  : "bg-emerald-600 hover:bg-emerald-700 text-white"
-                              )}
-                            >
-                              {isOwner ? "Owner" : isJoined ? "Joined" : "+ Join Hub"}
-                            </Button>
+                            {canAccessHub ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => navigate(`/community/${comm.slug || comm.id}`)}
+                                  className="h-7 px-2.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 rounded-[8px] cursor-pointer flex items-center gap-1"
+                                  title="Open WhatsApp-style group chat"
+                                >
+                                  <MessageSquare className="h-3 w-3" /> Group Chat
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant={isJoined || isOwner ? "outline" : "default"}
+                                  onClick={() => {
+                                    if (!isOwner) {
+                                      toggleJoinCommunity(comm.id)
+                                    }
+                                  }}
+                                  className={cn(
+                                    "h-7 px-3 text-[11px] font-bold rounded-[8px] cursor-pointer",
+                                    isOwner
+                                      ? "border-amber-500/30 text-amber-600 dark:text-amber-400 bg-amber-500/5 cursor-default"
+                                      : isJoined
+                                      ? "border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-slate-300"
+                                      : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                                  )}
+                                >
+                                  {isOwner ? "Owner" : isJoined ? "Joined" : "+ Join Hub"}
+                                </Button>
+                              </>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant={comm.hasPendingJoinRequest ? "outline" : "default"}
+                                onClick={async () => {
+                                  if (!requireAuthOrRedirect()) return
+                                  try {
+                                    if (comm.hasPendingJoinRequest) {
+                                      await communityService.cancelJoinRequest(comm.id)
+                                    } else {
+                                      await communityService.requestToJoinCommunity(comm.id)
+                                    }
+                                    queryClient.invalidateQueries({ queryKey: ["community-hubs"] })
+                                  } catch (err) {
+                                    console.error("Join request error:", err)
+                                  }
+                                }}
+                                className={cn(
+                                  "h-7 px-3 text-[11px] font-bold rounded-[8px] cursor-pointer flex items-center gap-1",
+                                  comm.hasPendingJoinRequest
+                                    ? "border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20"
+                                    : "bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-black dark:hover:bg-slate-200"
+                                )}
+                                title={comm.hasPendingJoinRequest ? "Click to cancel join request" : "Send join request to community moderators"}
+                              >
+                                <Lock className="h-3 w-3" />
+                                {comm.hasPendingJoinRequest ? "Request Pending" : "Request to Join"}
+                              </Button>
+                            )}
                           </div>
                         </div>
                       </Card>
@@ -2098,6 +2183,7 @@ export default function CommunityPage() {
                           <div className="flex items-center gap-1.5 text-slate-400">
                             <button
                               onClick={() => {
+                                if (!requireAuthOrRedirect()) return
                                 setBookmarkedNews((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
                               }}
                               title={isBookmarked ? "Remove Bookmark" : "Bookmark Story"}
@@ -2113,6 +2199,7 @@ export default function CommunityPage() {
 
                             <button
                               onClick={() => {
+                                if (!requireAuthOrRedirect()) return
                                 if (typeof window !== "undefined") {
                                   navigator.clipboard.writeText(`${window.location.origin}/community?tab=news#${item.id}`)
                                   setCopiedNewsId(item.id)
@@ -3189,6 +3276,7 @@ export default function CommunityPage() {
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    if (!requireAuthOrRedirect()) return
                                     setEditingPost(post)
                                     setEditContent(post.content)
                                     setEditVisibility((post.visibility as any) || "PUBLIC")
@@ -3202,6 +3290,7 @@ export default function CommunityPage() {
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    if (!requireAuthOrRedirect()) return
                                     if (window.confirm("Are you sure you want to delete this post?")) {
                                       deletePostMutation.mutate(post.id)
                                     }
@@ -3251,6 +3340,7 @@ export default function CommunityPage() {
                             {/* Comment */}
                             <button
                               onClick={() => {
+                                if (!requireAuthOrRedirect()) return
                                 setActiveCommentPostId(activeCommentPostId === post.id ? null : post.id)
                                 communityService.trackActivity(post.id, {
                                   activityType: "CLICK",
@@ -3267,6 +3357,7 @@ export default function CommunityPage() {
                             {/* Share */}
                             <button
                               onClick={() => {
+                                if (!requireAuthOrRedirect()) return
                                 if (typeof window !== "undefined") {
                                   navigator.clipboard?.writeText(window.location.href)
                                   alert("Post link copied!")
@@ -3390,6 +3481,7 @@ export default function CommunityPage() {
                       <div
                         key={notif.id}
                         onClick={() => {
+                          if (!requireAuthOrRedirect()) return
                           if (!notif.read) markNotifReadMutation.mutate(notif.id)
                         }}
                         className={cn(
@@ -3569,7 +3661,9 @@ export default function CommunityPage() {
                   className="w-full h-9 text-xs bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-white rounded-[8px] px-2.5 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                 >
                   <option value="">General Ecosystem Feed (No Hub)</option>
-                  {communities.map((c) => (
+                  {communities
+                    .filter((c: any) => !c.isPrivate || c.isOwner || c.isJoined || c.hasAccess)
+                    .map((c: any) => (
                     <option key={c.id} value={c.id}>
                       {c.name} ({c.membersCount || 1} members)
                     </option>
@@ -3898,8 +3992,14 @@ export default function CommunityPage() {
       )}
       {/* ─── MOBILE SLIDE-OVER MENU DRAWER MODAL ───────────────────────── */}
       {isMobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex bg-black/70 backdrop-blur-xs lg:hidden animate-in fade-in duration-200">
-          <div className="w-[280px] h-full bg-white dark:bg-[#0E1113] border-r border-slate-200 dark:border-zinc-800 p-5 flex flex-col justify-between overflow-y-auto animate-in slide-in-from-left duration-200 shadow-2xl">
+        <div
+          onClick={() => setIsMobileMenuOpen(false)}
+          className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-xs lg:hidden"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-y-0 right-0 ml-auto w-[280px] h-full bg-white dark:bg-[#0E1113] border-l border-slate-200 dark:border-zinc-800 p-5 flex flex-col justify-between overflow-y-auto shadow-2xl"
+          >
             
             <div className="space-y-6">
               {/* Drawer Header */}

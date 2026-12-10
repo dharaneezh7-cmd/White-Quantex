@@ -14,6 +14,15 @@ const communitySchema = new mongoose.Schema(
     ownerName: { type: String, default: "" },
     ownerUsername: { type: String, default: "" },
     moderatorWqUserIds: [{ type: String }],
+    joinRequests: [
+      {
+        wqUserId: { type: String, required: true },
+        name: { type: String, default: "" },
+        username: { type: String, default: "" },
+        avatarUrl: { type: String, default: "" },
+        requestedAt: { type: Date, default: Date.now },
+      },
+    ],
     members: [{ type: String }],
     categories: [{ type: String }],
     rules: [{ type: String }],

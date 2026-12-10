@@ -102,6 +102,12 @@ export interface WqUser {
   twitterUrl: string
   githubUrl: string
   phone?: string
+  age?: number
+  occupation?: string
+  dateOfBirth?: string
+  gender?: string
+  city?: string
+  state?: string
   country?: string
   roles: UserRole[]
   primaryRole: UserRole
@@ -129,12 +135,20 @@ export interface LoginRequest {
 }
 
 export interface RegisterRequest {
+  name?: string
   firstName: string
   lastName: string
   email: string
   password: string
-  role: UserRole
+  role: UserRole | string
   username?: string
+  age?: number
+  occupation?: string
+  dateOfBirth?: string
+  gender?: string
+  city?: string
+  state?: string
+  country?: string
 }
 
 export interface AuthResponse {

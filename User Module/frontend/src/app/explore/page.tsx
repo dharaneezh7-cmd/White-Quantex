@@ -156,7 +156,8 @@ export default function ExplorePage() {
   const [orderFilter, setOrderFilter] = useState<"ALL" | "FILLED" | "PENDING">("ALL")
 
   const queryClient = useQueryClient()
-  const { user } = useAuthStore()
+  const { user, isAuthenticated } = useAuthStore()
+  const isGuest = !isAuthenticated || !user
   const userId = user?.id || (user as any)?.wqUserId || "anon"
 
   // ── Spring Boot Financial Truth Engine Queries (with resilient fallback) ──
@@ -170,6 +171,7 @@ export default function ExplorePage() {
   const { data: backendPositions } = useQuery({
     queryKey: ["explore", "positions", userId],
     queryFn: () => exploreService.getPositions(),
+    enabled: !isGuest,
     staleTime: 60_000,
     retry: false,
   })
@@ -177,6 +179,7 @@ export default function ExplorePage() {
   const { data: backendOrders } = useQuery({
     queryKey: ["explore", "orders", userId, orderFilter],
     queryFn: () => exploreService.getOrders(orderFilter),
+    enabled: !isGuest,
     staleTime: 60_000,
     retry: false,
   })
@@ -184,6 +187,7 @@ export default function ExplorePage() {
   const { data: backendNews } = useQuery({
     queryKey: ["explore", "news", newsCompanyFilter, newsTypeFilter],
     queryFn: () => exploreService.getNews(newsCompanyFilter, newsTypeFilter),
+    enabled: !isGuest,
     staleTime: 60_000,
     retry: false,
   })
@@ -920,6 +924,10 @@ export default function ExplorePage() {
           selectedSchemeDetail={selectedSchemeDetail}
           onClose={() => setSelectedSchemeDetail(null)}
           onParticipate={(scheme) => {
+            if (isGuest) {
+              navigate("/login")
+              return
+            }
             setSelectedSchemeDetail(null)
             triggerToast(`Allocation order initiated for ${scheme.name} (${scheme.code}). Statutory escrow contract created.`)
           }}

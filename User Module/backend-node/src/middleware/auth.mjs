@@ -61,3 +61,84 @@ export function requireAuth(req, res, next) {
 
   next()
 }
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const banCache = new Map()
+const BAN_CACHE_TTL_MS = 2000
+
+async function isUserBannedInSpring(userId) {
+  if (!userId || !UUID_REGEX.test(userId)) return false
+  const cached = banCache.get(userId)
+  if (cached && Date.now() - cached.checkedAt < BAN_CACHE_TTL_MS) {
+    return cached.banned
+  }
+  const springUrl = process.env.SPRING_BOOT_URL || "http://127.0.0.1:8080"
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 2000)
+    const res = await fetch(`${springUrl}/api/sections/status?userId=${encodeURIComponent(userId)}`, {
+      signal: controller.signal,
+    })
+    clearTimeout(timer)
+    if (res.ok) {
+      const json = await res.json()
+      const banned = Boolean(json?.data?.userBanned)
+      banCache.set(userId, { banned, checkedAt: Date.now() })
+      return banned
+    }
+  } catch {
+    // Do not block community if Spring Boot is momentarily unreachable
+  }
+  return false
+}
+
+export async function requireNotBanned(req, res, next) {
+  const userId = (req.headers["x-wq-user-id"] || req.headers["x-user-id"] || "").toString().trim()
+  if (userId && (await isUserBannedInSpring(userId))) {
+    return res.status(403).json({
+      success: false,
+      message: "Community is currently unavailable for your account.",
+    })
+  }
+  next()
+}
+
+/**
+ * Verify that the caller holds a valid admin token by checking against Spring Boot's
+ * admin-protected endpoint. Never trusts X-WQ-User-Role headers alone.
+ */
+export async function isVerifiedAdmin(req) {
+  let authHeader = req?.headers?.authorization
+  if (!authHeader || typeof authHeader !== "string" || !authHeader.trim()) {
+    const cookieHeader = req?.headers?.cookie || ""
+    const match = cookieHeader.match(/(?:^|;\s*)wq_auth_token=([^;]+)/)
+    if (match && match[1]) {
+      const token = decodeURIComponent(match[1].trim())
+      if (token) {
+        authHeader = `Bearer ${token}`
+      }
+    }
+  }
+
+  if (!authHeader || typeof authHeader !== "string" || !authHeader.trim()) {
+    return false
+  }
+
+  const springUrl = process.env.SPRING_BOOT_URL || "http://127.0.0.1:8080"
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 3000)
+  try {
+    const res = await fetch(`${springUrl}/api/admin/sections`, {
+      method: "GET",
+      headers: {
+        Authorization: authHeader.trim(),
+      },
+      signal: controller.signal,
+    })
+    return Boolean(res.ok)
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}

@@ -60,6 +60,11 @@ export default defineConfig({
           })
         },
       },
+      "/socket.io": {
+        target: process.env.VITE_NODE_API_URL || "http://127.0.0.1:3001",
+        ws: true,
+        changeOrigin: true,
+      },
     },
   },
   optimizeDeps: {

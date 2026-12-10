@@ -5,7 +5,6 @@ import {
   TrendingDown,
   Building2,
   Globe2,
-  Calendar,
   Users,
   ShieldCheck,
   Star,
@@ -18,7 +17,6 @@ import {
   Briefcase,
   AlertCircle,
   Clock,
-  ExternalLink,
   Sparkles,
 } from "lucide-react"
 import { marketDataService } from "../../services/market/marketDataService"
@@ -48,20 +46,6 @@ export function StockDetailView({
   const [isTradeModalOpen, setIsTradeModalOpen] = useState(false)
   const [tradeShares, setTradeShares] = useState(100)
   const [tradeSuccessMsg, setTradeSuccessMsg] = useState<string | null>(null)
-
-  // 0. Fetch 3-Month Quarterly Financials
-  const { data: quarterlyFinancials = [] } = useQuery({
-    queryKey: ["company-quarterly-financials", normSymbol],
-    queryFn: async () => {
-      try {
-        const res = await springApi.get(`/companies/${encodeURIComponent(normSymbol)}/financials`)
-        return res.data?.data || []
-      } catch {
-        return []
-      }
-    },
-    staleTime: 30_000,
-  })
 
   // 1. Fetch Authoritative Market Statistics from Spring Boot
   const { data: stats, isLoading: statsLoading } = useQuery({
@@ -489,81 +473,6 @@ export function StockDetailView({
             </span>
           </div>
         </div>
-      </div>
-
-      {/* ── SECTION 7: 3-MONTH QUARTERLY FINANCIAL PERFORMANCE ── */}
-      <div className="bg-white dark:bg-zinc-950 p-5 sm:p-6 rounded-2xl border border-slate-200/80 dark:border-zinc-800 shadow-xs space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-zinc-800">
-          <div className="flex items-center gap-2">
-            <Calendar className="h-4 w-4 text-[#00d09c]" />
-            <h3 className="font-bold text-sm text-slate-900 dark:text-white uppercase tracking-wider font-mono">
-              3-Month Quarterly Financial Performance & Reporting
-            </h3>
-          </div>
-          <a
-            href="http://localhost:7001/financials"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-[#00d09c] text-xs font-bold hover:bg-emerald-500/20 transition-colors self-start sm:self-auto cursor-pointer"
-          >
-            <span>File 3-Month Report</span>
-            <ExternalLink className="h-3 w-3" />
-          </a>
-        </div>
-
-        <p className="text-xs text-slate-500 dark:text-zinc-400">
-          As required by White Quantex issuer standards, companies file revenue and profit every 3 months. Quarterly filings update the corporate valuation, market capitalization, and secondary share price.
-        </p>
-
-        {quarterlyFinancials.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {quarterlyFinancials.map((qf: any, idx: number) => (
-              <div
-                key={idx}
-                className="p-4 rounded-xl bg-slate-50/70 dark:bg-zinc-900/40 border border-slate-200/80 dark:border-zinc-800 space-y-2.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono font-black text-xs text-slate-900 dark:text-white">
-                    {qf.quarter} {qf.fiscalYear || 2026}
-                  </span>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-600 dark:text-[#00d09c]">
-                    +{qf.growthRate || 14.5}% YoY
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">Quarterly Revenue</span>
-                    <span className="font-mono font-bold text-slate-900 dark:text-white">
-                      ${Number(qf.revenue || 0).toLocaleString()}M
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">Net Profit</span>
-                    <span className="font-mono font-bold text-emerald-600 dark:text-[#00d09c]">
-                      ${Number(qf.profit || 0).toLocaleString()}M
-                    </span>
-                  </div>
-                </div>
-
-                {qf.milestones && (
-                  <p className="text-[11px] text-slate-500 dark:text-zinc-400 pt-1.5 border-t border-slate-200/60 dark:border-zinc-800 line-clamp-2">
-                    {qf.milestones}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="p-6 rounded-xl bg-slate-50 dark:bg-zinc-900/50 border border-slate-200/60 dark:border-zinc-800 text-center space-y-1.5">
-            <p className="text-xs font-semibold text-slate-600 dark:text-zinc-400 font-mono">
-              Initial 3-Month Financial Statements Pending
-            </p>
-            <p className="text-[11px] text-slate-400">
-              The issuer updates audited financials quarterly. Current market capitalization is anchored to verified capital rounds.
-            </p>
-          </div>
-        )}
       </div>
 
       {/* ── Quick Share Purchase Modal ── */}

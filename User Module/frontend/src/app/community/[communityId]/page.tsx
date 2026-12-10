@@ -22,9 +22,9 @@ export default function CommunityDetailPage() {
   const { communityId } = useParams<{ communityId: string }>()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const { user: authUser } = useAuthStore()
+  const { user: authUser, isAuthenticated } = useAuthStore()
 
-  const [activeTab, setActiveTab] = useState<"chat" | "feed" | "members" | "about">("chat")
+  const [activeTab, setActiveTab] = useState<"chat" | "feed" | "members" | "about" | "requests">("chat")
   const [chatInput, setChatInput] = useState("")
   const [selectedEmojiMsgId, setSelectedEmojiMsgId] = useState<string | null>(null)
   const chatScrollRef = useRef<HTMLDivElement>(null)
@@ -108,8 +108,8 @@ export default function CommunityDetailPage() {
   })
 
   const handleJoinClick = (isJoinedState: boolean) => {
-    if (!authUser?.id) {
-      navigate("/login?redirect=" + encodeURIComponent(window.location.pathname))
+    if (!isAuthenticated || !authUser) {
+      navigate("/login")
       return
     }
     joinMutation.mutate(isJoinedState)
@@ -117,12 +117,93 @@ export default function CommunityDetailPage() {
 
   const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!isAuthenticated || !authUser) {
+      navigate("/login")
+      return
+    }
     if (!chatInput.trim() || sendMessageMutation.isPending) return
     sendMessageMutation.mutate(chatInput.trim())
   }
 
   const isJoined = Boolean(community?.isJoined || community?.isOwner)
   const isOwner = Boolean(community?.isOwner)
+  const isModerator = Boolean((community as any)?.isModerator)
+  const isAdmin = authUser?.role === "ADMIN" || (authUser as any)?.primaryRole === "ADMIN"
+  const canModerate = Boolean(isOwner || isModerator || isAdmin)
+  const moderatorIds: string[] = (community as any)?.moderatorWqUserIds || []
+  const [selectedModUserId, setSelectedModUserId] = useState("")
+  const [modError, setModError] = useState("")
+
+  const { data: joinRequests = [], refetch: refetchJoinRequests } = useQuery({
+    queryKey: ["community-join-requests", community?.id],
+    queryFn: () => communityService.getJoinRequests(community?.id || ""),
+    enabled: Boolean(canModerate && community?.id),
+  })
+
+  const { data: allMembersList = [] } = useQuery({
+    queryKey: ["community-members-lookup"],
+    queryFn: () => communityService.getMembers("all", ""),
+    enabled: Boolean(community?.id),
+    staleTime: 60000,
+  })
+
+  const memberDetails: Array<{ wqUserId: string; name: string; username: string; avatarUrl?: string }> =
+    (community as any)?.memberDetails || []
+
+  const findMemberInfo = (userId: string) => {
+    const fromDetails = memberDetails.find((m) => m.wqUserId === userId)
+    if (fromDetails) return fromDetails
+    const fromList = allMembersList.find((m) => m.wqUserId === userId || m.id === userId)
+    if (fromList) return fromList
+    return null
+  }
+
+  const getMemberLabel = (userId: string) => {
+    const found = findMemberInfo(userId)
+    if (!found) return userId
+    return found.username ? `${found.name} (@${found.username})` : found.name
+  }
+
+  const approveRequestMutation = useMutation({
+    mutationFn: (targetUserId: string) =>
+      communityService.approveJoinRequest(community?.id || "", targetUserId),
+    onSuccess: () => {
+      refetchJoinRequests()
+      queryClient.invalidateQueries({ queryKey: ["community-detail", communityId] })
+      queryClient.invalidateQueries({ queryKey: ["community-hubs"] })
+    },
+  })
+
+  const rejectRequestMutation = useMutation({
+    mutationFn: (targetUserId: string) =>
+      communityService.rejectJoinRequest(community?.id || "", targetUserId),
+    onSuccess: () => {
+      refetchJoinRequests()
+      queryClient.invalidateQueries({ queryKey: ["community-detail", communityId] })
+    },
+  })
+
+  const addModeratorMutation = useMutation({
+    mutationFn: (targetWqUserId: string) =>
+      communityService.addCommunityModerator(community?.id || "", targetWqUserId),
+    onSuccess: () => {
+      setSelectedModUserId("")
+      setModError("")
+      queryClient.invalidateQueries({ queryKey: ["community-detail", communityId] })
+    },
+    onError: (err: any) => {
+      setModError(err?.response?.data?.message || err?.message || "Failed to add moderator")
+    },
+  })
+
+  const removeModeratorMutation = useMutation({
+    mutationFn: (targetUserId: string) =>
+      communityService.removeCommunityModerator(community?.id || "", targetUserId),
+    onSuccess: () => {
+      setModError("")
+      queryClient.invalidateQueries({ queryKey: ["community-detail", communityId] })
+    },
+  })
 
   if (loadingCommunity) {
     return (
@@ -133,6 +214,37 @@ export default function CommunityDetailPage() {
   }
 
   if (communityError || !community) {
+    const isPrivateRestricted =
+      (communityError as { response?: { status?: number } } | null)?.response?.status === 403
+
+    if (isPrivateRestricted) {
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-slate-50 dark:bg-[#0B0D0E]">
+          <Card className="w-full max-w-md border-slate-200 dark:border-white/10 bg-white dark:bg-[#121417] shadow-sm">
+            <CardContent className="p-6 text-center space-y-4">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                <Lock className="h-6 w-6" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Private Community — Access Restricted
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  This community hub is private. You must be a member or have an invitation to view its discussions.
+                </p>
+              </div>
+              <Button
+                onClick={() => navigate("/community")}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold"
+              >
+                <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back to Community
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
+      )
+    }
+
     return (
       <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-slate-50 dark:bg-[#0B0D0E] text-center space-y-4">
         <Users className="h-12 w-12 text-slate-400" />
@@ -146,7 +258,7 @@ export default function CommunityDetailPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0B0D0E] text-slate-900 dark:text-white flex flex-col">
+    <div className="h-[calc(100vh-4rem)] overflow-hidden bg-slate-50 dark:bg-[#0B0D0E] text-slate-900 dark:text-white flex flex-col">
       {/* ── Top Bar Header (WhatsApp Group Style) ── */}
       <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#121517]/95 backdrop-blur-md border-b border-slate-200 dark:border-zinc-800 px-4 py-2.5 flex items-center justify-between gap-3 shadow-xs">
         <div className="flex items-center gap-3 min-w-0">
@@ -223,6 +335,16 @@ export default function CommunityDetailPage() {
               <TabsTrigger value="members" className="text-xs font-bold rounded-lg py-1.5 px-3 flex items-center gap-1.5">
                 <Users className="h-3.5 w-3.5" /> Members ({community.memberCount || 1})
               </TabsTrigger>
+              {canModerate && (
+                <TabsTrigger value="requests" className="text-xs font-bold rounded-lg py-1.5 px-3 flex items-center gap-1.5">
+                  <ShieldCheck className="h-3.5 w-3.5" /> Requests & Mods
+                  {joinRequests.length > 0 && (
+                    <Badge className="ml-1 h-4 px-1.5 text-[10px] bg-emerald-600 text-white border-none">
+                      {joinRequests.length}
+                    </Badge>
+                  )}
+                </TabsTrigger>
+              )}
               <TabsTrigger value="about" className="text-xs font-bold rounded-lg py-1.5 px-3 flex items-center gap-1.5">
                 <Info className="h-3.5 w-3.5" /> Guidelines & About
               </TabsTrigger>
@@ -317,7 +439,13 @@ export default function CommunityDetailPage() {
                           <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity shrink-0">
                             <button
                               type="button"
-                              onClick={() => setSelectedEmojiMsgId(selectedEmojiMsgId === msg.id ? null : msg.id)}
+                              onClick={() => {
+                                if (!isAuthenticated || !authUser) {
+                                  navigate("/login")
+                                  return
+                                }
+                                setSelectedEmojiMsgId(selectedEmojiMsgId === msg.id ? null : msg.id)
+                              }}
                               className="p-1 rounded-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-slate-400 hover:text-emerald-500 cursor-pointer shadow-xs"
                               title="Add Reaction"
                             >
@@ -330,7 +458,13 @@ export default function CommunityDetailPage() {
                                   <button
                                     key={em}
                                     type="button"
-                                    onClick={() => reactMutation.mutate({ msgId: msg.id, emoji: em })}
+                                    onClick={() => {
+                                      if (!isAuthenticated || !authUser) {
+                                        navigate("/login")
+                                        return
+                                      }
+                                      reactMutation.mutate({ msgId: msg.id, emoji: em })
+                                    }}
                                     className="hover:scale-125 transition-transform text-xs p-0.5 cursor-pointer"
                                   >
                                     {em}
@@ -400,7 +534,13 @@ export default function CommunityDetailPage() {
               </h3>
               <Button
                 size="sm"
-                onClick={() => navigate(`/community?create=true&commId=${community.id}`)}
+                onClick={() => {
+                  if (!isAuthenticated || !authUser) {
+                    navigate("/login")
+                    return
+                  }
+                  navigate(`/community?create=true&commId=${community.id}`)
+                }}
                 className="h-8 px-3 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg cursor-pointer flex items-center gap-1.5"
               >
                 <PlusSquare className="h-3.5 w-3.5" /> New Community Post
@@ -479,27 +619,55 @@ export default function CommunityDetailPage() {
                 </Badge>
               </div>
 
-              {/* Joined Indicator */}
-              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-900/60 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Avatar className="h-9 w-9 rounded-full">
-                    <AvatarFallback className="bg-emerald-600 text-white font-bold text-xs">
-                      {getInitials(authUser?.displayName || "You")}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0">
-                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate block">
-                      {authUser?.displayName || "Your Account"}
-                    </span>
-                    <span className="text-[10px] text-slate-400 block">
-                      Active Member
-                    </span>
-                  </div>
-                </div>
-                <Badge className="text-[9px] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 uppercase font-extrabold">
-                  Active
-                </Badge>
-              </div>
+              {/* Actual Community Members (excluding owner) */}
+              {(community.members || [])
+                .filter(
+                  (mId: string, idx: number, arr: string[]) =>
+                    arr.indexOf(mId) === idx &&
+                    mId !== community.createdBy &&
+                    mId !== (community as any).ownerId &&
+                    !(isOwner && mId === authUser?.id)
+                )
+                .map((mId: string) => {
+                  const found = findMemberInfo(mId)
+                  const memberName = found?.name || (mId === authUser?.id ? authUser?.displayName : "") || mId
+                  const memberUsername = found?.username || ""
+                  const isMod = moderatorIds.includes(mId)
+
+                  return (
+                    <div
+                      key={mId}
+                      className="p-3.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-900/60 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Avatar className="h-9 w-9 rounded-full">
+                          {found?.avatarUrl ? <AvatarImage src={found.avatarUrl} alt={memberName} /> : null}
+                          <AvatarFallback className="bg-emerald-600 text-white font-bold text-xs">
+                            {getInitials(memberName)}
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-slate-900 dark:text-white truncate block">
+                            {memberName}
+                          </span>
+                          <span className="text-[10px] text-slate-400 truncate block">
+                            {memberUsername ? `@${memberUsername}` : isMod ? "Moderator" : "Active Member"}
+                          </span>
+                        </div>
+                      </div>
+                      <Badge
+                        className={cn(
+                          "text-[9px] uppercase font-extrabold",
+                          isMod
+                            ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30"
+                            : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
+                        )}
+                      >
+                        {isMod ? "Moderator" : "Active"}
+                      </Badge>
+                    </div>
+                  )
+                })}
             </div>
           </TabsContent>
 
@@ -528,6 +696,153 @@ export default function CommunityDetailPage() {
               </div>
             </Card>
           </TabsContent>
+
+          {/* ── 5. Join Requests & Moderators Tab (Moderator / Owner / Admin) ── */}
+          {canModerate && (
+            <TabsContent value="requests" className="flex-1 space-y-4">
+              {/* Pending Join Requests */}
+              <Card className="rounded-2xl border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#121517] p-5 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Pending Join Requests ({joinRequests.length})
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Only community moderators, the owner, or platform admins can accept or reject requests.
+                    </p>
+                  </div>
+                </div>
+
+                {joinRequests.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-4 text-center">No pending join requests.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {joinRequests.map((reqItem) => (
+                      <div
+                        key={reqItem.wqUserId}
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-100 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <Avatar className="h-9 w-9 shrink-0">
+                            {reqItem.avatarUrl ? <AvatarImage src={reqItem.avatarUrl} alt={reqItem.name} /> : null}
+                            <AvatarFallback className="bg-emerald-600 text-white text-xs font-bold">
+                              {getInitials(reqItem.name || reqItem.username || "U")}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {reqItem.name || reqItem.username || reqItem.wqUserId}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              @{reqItem.username || reqItem.wqUserId}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Button
+                            size="sm"
+                            onClick={() => approveRequestMutation.mutate(reqItem.wqUserId)}
+                            disabled={approveRequestMutation.isPending || rejectRequestMutation.isPending}
+                            className="h-7 px-3 text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg cursor-pointer"
+                          >
+                            Accept
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => rejectRequestMutation.mutate(reqItem.wqUserId)}
+                            disabled={approveRequestMutation.isPending || rejectRequestMutation.isPending}
+                            className="h-7 px-3 text-[11px] font-bold border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 rounded-lg cursor-pointer"
+                          >
+                            Reject
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+
+              {/* Moderators Management (Max 4, Owner / Admin Only) */}
+              <Card className="rounded-2xl border-slate-200 dark:border-zinc-800 bg-white dark:bg-[#121517] p-5 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Community Moderators ({moderatorIds.length} / 4)
+                    </h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Up to 4 moderators per community. Only the community owner or admin can assign or remove moderators.
+                    </p>
+                  </div>
+                </div>
+
+                {modError && (
+                  <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">{modError}</p>
+                )}
+
+                {moderatorIds.length === 0 ? (
+                  <p className="text-xs text-slate-400 py-2">No moderators assigned yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {moderatorIds.map((modId) => (
+                      <div
+                        key={modId}
+                        className="flex items-center justify-between gap-3 p-2.5 rounded-xl border border-slate-100 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-900/40"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Badge className="bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 text-[10px] font-bold">
+                            Moderator
+                          </Badge>
+                          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">{getMemberLabel(modId)}</span>
+                        </div>
+                        {(isOwner || isAdmin) && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => removeModeratorMutation.mutate(modId)}
+                            disabled={removeModeratorMutation.isPending}
+                            className="h-7 px-2.5 text-[11px] font-bold border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 rounded-lg cursor-pointer"
+                          >
+                            Remove
+                          </Button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {(isOwner || isAdmin) && (
+                  <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 flex items-center gap-2">
+                    <select
+                      value={selectedModUserId}
+                      onChange={(e) => setSelectedModUserId(e.target.value)}
+                      disabled={moderatorIds.length >= 4}
+                      className="flex-1 h-8 text-xs bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-white rounded-lg px-2.5"
+                    >
+                      <option value="">
+                        {moderatorIds.length >= 4 ? "Maximum 4 moderators reached" : "Select a member to make moderator..."}
+                      </option>
+                      {(community.members || [])
+                        .filter((mId: string) => mId !== community.createdBy && !moderatorIds.includes(mId))
+                        .map((mId: string) => (
+                          <option key={mId} value={mId}>
+                            {getMemberLabel(mId)}
+                          </option>
+                        ))}
+                    </select>
+                    <Button
+                      size="sm"
+                      disabled={!selectedModUserId || moderatorIds.length >= 4 || addModeratorMutation.isPending}
+                      onClick={() => addModeratorMutation.mutate(selectedModUserId)}
+                      className="h-8 px-3 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg cursor-pointer"
+                    >
+                      Add Moderator
+                    </Button>
+                  </div>
+                )}
+              </Card>
+            </TabsContent>
+          )}
         </Tabs>
       </div>
     </div>

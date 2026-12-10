@@ -8,6 +8,9 @@ import com.whitequantex.explore.entity.CompanyEntity;
 import com.whitequantex.explore.entity.CorporatePositionEntity;
 import com.whitequantex.explore.repository.CorporatePositionRepository;
 import com.whitequantex.market.dto.LiveStockQuoteDto;
+import com.whitequantex.market.entity.LiveStockHolding;
+import com.whitequantex.market.repository.LiveStockHoldingRepository;
+import com.whitequantex.market.service.LiveStockMarketService;
 import com.whitequantex.market.service.MarketPriceService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +31,8 @@ public class HoldingsController {
 
     private final CorporatePositionRepository positionRepository;
     private final MarketPriceService marketPriceService;
+    private final LiveStockHoldingRepository liveStockHoldingRepository;
+    private final LiveStockMarketService liveStockMarketService;
 
     private UUID resolveUserId(String header) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
@@ -150,6 +155,75 @@ public class HoldingsController {
                 stocksHoldings.add(item);
             } else {
                 companiesHoldings.add(item);
+            }
+        }
+
+        // Include live market stock holdings bought/sold via /api/trading/buy & /api/trading/sell
+        if (userId != null) {
+            List<LiveStockHolding> liveHoldings = liveStockHoldingRepository.findByUserIdOrderByCreatedAtDesc(userId.toString());
+            for (LiveStockHolding lh : liveHoldings) {
+                if (lh.getQuantity() == null || lh.getQuantity() <= 0) continue;
+
+                Map<String, Object> quote = liveStockMarketService.fetchSingleQuote(lh.getSymbol(), false);
+                String stockName = quote != null && quote.get("name") != null
+                        ? String.valueOf(quote.get("name"))
+                        : lh.getSymbol();
+                String sector = quote != null && quote.get("sector") != null && !String.valueOf(quote.get("sector")).isBlank()
+                        ? String.valueOf(quote.get("sector"))
+                        : "NSE Equities";
+
+                BigDecimal avgBuyPrice = lh.getBuyPrice() != null ? lh.getBuyPrice() : BigDecimal.ZERO;
+                BigDecimal currentPrice = avgBuyPrice;
+                if (quote != null && quote.get("price") != null) {
+                    try {
+                        currentPrice = new BigDecimal(String.valueOf(quote.get("price")));
+                    } catch (Exception ignored) {}
+                }
+
+                BigDecimal dayPct = BigDecimal.ZERO;
+                if (quote != null && quote.get("changePercent") != null) {
+                    try {
+                        dayPct = new BigDecimal(String.valueOf(quote.get("changePercent")));
+                    } catch (Exception ignored) {}
+                }
+
+                BigDecimal shares = BigDecimal.valueOf(lh.getQuantity());
+                BigDecimal costBasis = avgBuyPrice.multiply(shares).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal currentValue = currentPrice.multiply(shares).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal unrealizedPl = currentValue.subtract(costBasis);
+                BigDecimal unrealizedPlPercent = costBasis.compareTo(BigDecimal.ZERO) > 0
+                        ? unrealizedPl.multiply(BigDecimal.valueOf(100)).divide(costBasis, 2, RoundingMode.HALF_UP)
+                        : BigDecimal.ZERO;
+                BigDecimal dayAmt = currentValue.multiply(dayPct).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+                BigDecimal monthPct = dayPct.multiply(BigDecimal.valueOf(3.2)).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal monthAmt = currentValue.multiply(monthPct).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+
+                HoldingItemDto stockItem = HoldingItemDto.builder()
+                        .id("live-stk-" + lh.getId())
+                        .assetId(lh.getSymbol())
+                        .assetType("STOCK")
+                        .name(stockName)
+                        .symbol(lh.getSymbol())
+                        .logoColor(unrealizedPl.compareTo(BigDecimal.ZERO) >= 0 ? "bg-emerald-600" : "bg-rose-600")
+                        .sector(sector)
+                        .shares(lh.getQuantity().longValue())
+                        .shareClass("NSE Equity (Live)")
+                        .avgBuyPrice(avgBuyPrice)
+                        .currentPrice(currentPrice)
+                        .costBasis(costBasis)
+                        .currentValue(currentValue)
+                        .unrealizedPl(unrealizedPl)
+                        .unrealizedPlPercent(unrealizedPlPercent)
+                        .dayChangePercent(dayPct)
+                        .dayChangeAmount(dayAmt)
+                        .monthChangePercent(monthPct)
+                        .monthChangeAmount(monthAmt)
+                        .ownershipPercent(BigDecimal.ZERO)
+                        .targetUrl("/markets/" + lh.getSymbol())
+                        .build();
+
+                allHoldings.add(stockItem);
+                stocksHoldings.add(stockItem);
             }
         }
 

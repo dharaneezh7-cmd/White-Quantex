@@ -271,6 +271,56 @@ export const communityService = {
     return res.data.data
   },
 
+  async requestToJoinCommunity(communityId: string): Promise<{ hasPendingJoinRequest: boolean }> {
+    const res = await nodeApi.post<ApiResponse<{ hasPendingJoinRequest: boolean }>>(
+      `/communities/${communityId}/join-request`
+    )
+    return res.data.data
+  },
+
+  async cancelJoinRequest(communityId: string): Promise<{ hasPendingJoinRequest: boolean }> {
+    const res = await nodeApi.delete<ApiResponse<{ hasPendingJoinRequest: boolean }>>(
+      `/communities/${communityId}/join-request`
+    )
+    return res.data.data
+  },
+
+  async getJoinRequests(communityId: string): Promise<Array<{ wqUserId: string; name: string; username: string; avatarUrl?: string; requestedAt: string }>> {
+    const res = await nodeApi.get<ApiResponse<Array<{ wqUserId: string; name: string; username: string; avatarUrl?: string; requestedAt: string }>>>(
+      `/communities/${communityId}/join-requests`
+    )
+    return res.data.data || []
+  },
+
+  async approveJoinRequest(communityId: string, targetUserId: string): Promise<{ memberCount: number; pendingJoinRequestsCount: number }> {
+    const res = await nodeApi.post<ApiResponse<{ memberCount: number; pendingJoinRequestsCount: number }>>(
+      `/communities/${communityId}/join-requests/${encodeURIComponent(targetUserId)}/approve`
+    )
+    return res.data.data
+  },
+
+  async rejectJoinRequest(communityId: string, targetUserId: string): Promise<{ pendingJoinRequestsCount: number }> {
+    const res = await nodeApi.post<ApiResponse<{ pendingJoinRequestsCount: number }>>(
+      `/communities/${communityId}/join-requests/${encodeURIComponent(targetUserId)}/reject`
+    )
+    return res.data.data
+  },
+
+  async addCommunityModerator(communityId: string, targetWqUserId: string): Promise<{ moderatorWqUserIds: string[]; memberCount?: number }> {
+    const res = await nodeApi.post<ApiResponse<{ moderatorWqUserIds: string[]; memberCount?: number }>>(
+      `/communities/${communityId}/moderators`,
+      { targetWqUserId }
+    )
+    return res.data.data
+  },
+
+  async removeCommunityModerator(communityId: string, targetUserId: string): Promise<{ moderatorWqUserIds: string[] }> {
+    const res = await nodeApi.delete<ApiResponse<{ moderatorWqUserIds: string[] }>>(
+      `/communities/${communityId}/moderators/${encodeURIComponent(targetUserId)}`
+    )
+    return res.data.data
+  },
+
   async getMembers(role = "all", query = ""): Promise<CommunityMember[]> {
     const params = new URLSearchParams()
     if (role && role !== "all") params.set("role", role)

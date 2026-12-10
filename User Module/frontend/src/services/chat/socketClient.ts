@@ -2,6 +2,7 @@ import { io, Socket } from "socket.io-client"
 import { ConnectionStatus, SyncResponsePayload } from "./socketTypes"
 
 let socketInstance: Socket | null = null
+let connectedUserId: string | null = null
 const statusListeners = new Set<(status: ConnectionStatus) => void>()
 let currentStatus: ConnectionStatus = "disconnected"
 
@@ -23,11 +24,7 @@ export function subscribeConnectionStatus(callback: (status: ConnectionStatus) =
 }
 
 export function getSocket(wqUserId?: string, username?: string): Socket {
-  if (socketInstance && (socketInstance.connected || socketInstance.active)) {
-    return socketInstance
-  }
-
-  // Fallback to localStorage session if not passed
+  // Resolve from localStorage session if not passed
   let effectiveUserId = wqUserId
   let effectiveUsername = username
 
@@ -42,23 +39,39 @@ export function getSocket(wqUserId?: string, username?: string): Socket {
     } catch {}
   }
 
-  if (!effectiveUserId) {
-    effectiveUserId = "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
-    effectiveUsername = "dharaneezh7_e703"
+  // Reconnect cleanly if the active user changed (e.g., login/switch account)
+  if (socketInstance && effectiveUserId && connectedUserId && connectedUserId !== effectiveUserId) {
+    socketInstance.disconnect()
+    socketInstance = null
+    connectedUserId = null
   }
 
-  const backendUrl = import.meta.env.VITE_NODE_URL || "http://localhost:3001"
+  if (socketInstance && (socketInstance.connected || socketInstance.active)) {
+    return socketInstance
+  }
+
+  if (!effectiveUserId) {
+    // Return an inert non-auto-connecting socket when unauthenticated
+    return io(typeof window !== "undefined" ? window.location.origin : "http://localhost:3001", {
+      autoConnect: false,
+    })
+  }
+
+  const backendUrl =
+    import.meta.env.VITE_NODE_URL ||
+    (typeof window !== "undefined" ? window.location.origin : "http://localhost:3001")
+  connectedUserId = effectiveUserId
   updateStatus("connecting")
 
   socketInstance = io(backendUrl, {
     transports: ["websocket", "polling"],
     auth: {
       wqUserId: effectiveUserId,
-      username: effectiveUsername,
+      username: effectiveUsername || "member",
     },
     query: {
       wqUserId: effectiveUserId,
-      username: effectiveUsername,
+      username: effectiveUsername || "member",
     },
     reconnection: true,
     reconnectionAttempts: 15,
@@ -86,6 +99,7 @@ export function disconnectSocket() {
   if (socketInstance) {
     socketInstance.disconnect()
     socketInstance = null
+    connectedUserId = null
     updateStatus("disconnected")
   }
 }

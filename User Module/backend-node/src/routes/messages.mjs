@@ -2,7 +2,7 @@ import { Router } from "express"
 import { Conversation } from "../models/Conversation.mjs"
 import { Message } from "../models/Message.mjs"
 import { Member } from "../models/Member.mjs"
-import { authMiddleware } from "../middleware/auth.mjs"
+import { authMiddleware, requireAuth } from "../middleware/auth.mjs"
 import {
   encryptMessage,
   decryptMessage,
@@ -382,9 +382,9 @@ async function seedDefaultUserConversations(currentUserId, currentUserObj) {
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. GET /api/messages/conversations - List conversations for active user
 // ─────────────────────────────────────────────────────────────────────────────
-router.get("/conversations", async (req, res) => {
+router.get("/conversations", requireAuth, async (req, res) => {
   try {
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
 
     const conversations = await Conversation.find({
       participants: currentUserId,
@@ -447,10 +447,10 @@ router.get("/conversations", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 2. GET /api/messages/conversations/:conversationId - Get thread messages
 // ─────────────────────────────────────────────────────────────────────────────
-router.get("/conversations/:conversationId", async (req, res) => {
+router.get("/conversations/:conversationId", requireAuth, async (req, res) => {
   try {
     const { conversationId } = req.params
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
 
     let conversation = await Conversation.findOne({ conversationId }).lean()
     if (!conversation) {
@@ -458,6 +458,9 @@ router.get("/conversations/:conversationId", async (req, res) => {
     }
 
     if (!conversation.participants.includes(currentUserId)) {
+      if (conversation.participants.length >= 2 && !conversationId.includes(currentUserId)) {
+        return res.status(403).json({ success: false, message: "Forbidden. Not a participant of this conversation." })
+      }
       conversation.participants.push(currentUserId)
       await Conversation.updateOne({ conversationId }, { $addToSet: { participants: currentUserId } })
     }
@@ -586,9 +589,9 @@ router.get("/conversations/:conversationId", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 3. POST /api/messages/send - Encrypt and dispatch a new message
 // ─────────────────────────────────────────────────────────────────────────────
-router.post("/send", async (req, res) => {
+router.post("/send", requireAuth, async (req, res) => {
   try {
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
     const {
       conversationId: reqConvId,
       recipientWqUserId,
@@ -598,6 +601,8 @@ router.post("/send", async (req, res) => {
       idempotencyKey,
       replyTo,
       attachments = [],
+      mediaUrl,
+      attachmentName,
     } = req.body
 
     if (!content || !content.trim()) {
@@ -672,6 +677,15 @@ router.post("/send", async (req, res) => {
     const isRecipientOnline = isUserOnline(recipient)
     const initialStatus = isRecipientOnline ? "DELIVERED" : "SENT"
 
+    const normalizedAttachments = Array.isArray(attachments) ? [...attachments] : []
+    if (mediaUrl && normalizedAttachments.length === 0) {
+      normalizedAttachments.push({
+        url: mediaUrl,
+        name: attachmentName || "attachment",
+        type: contentType || "FILE",
+      })
+    }
+
     const newMessage = await Message.create({
       conversationId,
       senderWqUserId: currentUserId,
@@ -683,10 +697,14 @@ router.post("/send", async (req, res) => {
       keyFingerprint: enc.keyFingerprint,
       content: content.trim(),
       contentType,
-      metadata,
+      metadata: {
+        ...metadata,
+        ...(mediaUrl ? { mediaUrl } : {}),
+        ...(attachmentName ? { attachmentName } : {}),
+      },
       idempotencyKey: idempotencyKey || undefined,
       replyTo: replyTo || undefined,
-      attachments: Array.isArray(attachments) ? attachments : [],
+      attachments: normalizedAttachments,
       isRead: false,
       deliveryStatus: initialStatus,
       deliveredAt: isRecipientOnline ? new Date() : null,
@@ -712,10 +730,15 @@ router.post("/send", async (req, res) => {
       }
     )
 
+    const senderProfile = await resolveUserProfile(currentUserId)
+
     const dispatchedPayload = {
       id: newMessage._id.toString(),
       conversationId,
+      senderId: currentUserId,
       senderWqUserId: currentUserId,
+      senderName: senderProfile.name,
+      senderAvatarUrl: senderProfile.avatarUrl,
       recipientWqUserId: recipient,
       isFromMe: true,
       content: content.trim(),
@@ -733,7 +756,14 @@ router.post("/send", async (req, res) => {
         cipherMode: "Galois/Counter Mode (GCM) with 128-bit MAC",
       },
       contentType,
-      metadata,
+      metadata: {
+        ...metadata,
+        ...(mediaUrl ? { mediaUrl } : {}),
+        ...(attachmentName ? { attachmentName } : {}),
+      },
+      mediaUrl: mediaUrl || undefined,
+      attachmentName: attachmentName || undefined,
+      attachments: normalizedAttachments,
       reactions: [],
       isRead: false,
       createdAt: newMessage.createdAt,
@@ -767,10 +797,10 @@ router.post("/send", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 3b. POST /api/messages/reply - Explicit reply dispatch & forced socket push
 // ─────────────────────────────────────────────────────────────────────────────
-router.post("/reply", async (req, res) => {
+router.post("/reply", requireAuth, async (req, res) => {
   try {
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
-    const { conversationId, content, senderWqUserId, replyTo } = req.body
+    const currentUserId = req.user.id
+    const { conversationId, content, senderWqUserId, replyTo, mediaUrl, attachmentName } = req.body
 
     if (!conversationId || !content || !content.trim()) {
       return res.status(400).json({ success: false, message: "conversationId and content required" })
@@ -798,6 +828,11 @@ router.post("/reply", async (req, res) => {
       content: content.trim(),
       contentType: "TEXT",
       replyTo: replyTo || undefined,
+      metadata: {
+        ...(mediaUrl ? { mediaUrl } : {}),
+        ...(attachmentName ? { attachmentName } : {}),
+      },
+      attachments: mediaUrl ? [{ url: mediaUrl, name: attachmentName || "attachment", type: "FILE" }] : [],
       isRead: false,
       deliveryStatus: "DELIVERED",
       deliveredAt: new Date(),
@@ -823,11 +858,15 @@ router.post("/reply", async (req, res) => {
       }
     )
 
+    const senderProfile = await resolveUserProfile(effectiveSender)
     const isMe = effectiveSender === currentUserId
     const payload = {
       id: replyMsg._id.toString(),
       conversationId,
+      senderId: effectiveSender,
       senderWqUserId: effectiveSender,
+      senderName: senderProfile.name,
+      senderAvatarUrl: senderProfile.avatarUrl,
       recipientWqUserId: effectiveRecipient,
       isFromMe: isMe,
       content: content.trim(),
@@ -845,6 +884,8 @@ router.post("/reply", async (req, res) => {
         cipherMode: "Galois/Counter Mode (GCM) with 128-bit MAC",
       },
       contentType: "TEXT",
+      mediaUrl: mediaUrl || undefined,
+      attachmentName: attachmentName || undefined,
       reactions: [],
       isRead: false,
       createdAt: replyMsg.createdAt,
@@ -867,9 +908,9 @@ router.post("/reply", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 3c. POST /api/messages/simulate-reply - On-demand simulated partner reply
 // ─────────────────────────────────────────────────────────────────────────────
-router.post("/simulate-reply", async (req, res) => {
+router.post("/simulate-reply", requireAuth, async (req, res) => {
   try {
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
     const { conversationId, partnerId, text, delayMs = 1200 } = req.body
 
     const conv = await Conversation.findOne({ conversationId })
@@ -900,9 +941,9 @@ router.post("/simulate-reply", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 4. POST /api/messages/start - Find or initiate conversation with a member
 // ─────────────────────────────────────────────────────────────────────────────
-router.post("/start", async (req, res) => {
+router.post("/start", requireAuth, async (req, res) => {
   try {
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
     const { targetWqUserId, targetUsername, targetName } = req.body
 
     const partner = await resolveUserProfile(targetWqUserId, targetUsername, targetName)
@@ -954,10 +995,10 @@ router.post("/start", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 5. PUT /api/messages/:messageId - Edit a sent message
 // ─────────────────────────────────────────────────────────────────────────────
-router.put("/:messageId", async (req, res) => {
+router.put("/:messageId", requireAuth, async (req, res) => {
   try {
     const { messageId } = req.params
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
     const { content } = req.body
 
     if (!content || !content.trim()) {
@@ -1039,11 +1080,11 @@ router.put("/:messageId", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 6. DELETE /api/messages/:messageId - Delete message (for me or everyone)
 // ─────────────────────────────────────────────────────────────────────────────
-router.delete("/:messageId", async (req, res) => {
+router.delete("/:messageId", requireAuth, async (req, res) => {
   try {
     const { messageId } = req.params
     const mode = req.query.mode || "everyone"
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
 
     const msg = await Message.findById(messageId)
     if (!msg) {
@@ -1077,11 +1118,11 @@ router.delete("/:messageId", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 7. POST /api/messages/:messageId/reactions - Add/Toggle emoji reaction
 // ─────────────────────────────────────────────────────────────────────────────
-router.post("/:messageId/reactions", async (req, res) => {
+router.post("/:messageId/reactions", requireAuth, async (req, res) => {
   try {
     const { messageId } = req.params
     const { emoji } = req.body
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
 
     if (!emoji) {
       return res.status(400).json({ success: false, message: "Emoji required" })
@@ -1119,10 +1160,10 @@ router.post("/:messageId/reactions", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 8. POST /api/messages/conversations/:conversationId/pin - Toggle pin
 // ─────────────────────────────────────────────────────────────────────────────
-router.post("/conversations/:conversationId/pin", async (req, res) => {
+router.post("/conversations/:conversationId/pin", requireAuth, async (req, res) => {
   try {
     const { conversationId } = req.params
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
 
     const conv = await Conversation.findOne({ conversationId })
     if (!conv) {
@@ -1145,10 +1186,10 @@ router.post("/conversations/:conversationId/pin", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 9. POST /api/messages/conversations/:conversationId/mute - Toggle mute
 // ─────────────────────────────────────────────────────────────────────────────
-router.post("/conversations/:conversationId/mute", async (req, res) => {
+router.post("/conversations/:conversationId/mute", requireAuth, async (req, res) => {
   try {
     const { conversationId } = req.params
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
 
     const conv = await Conversation.findOne({ conversationId })
     if (!conv) {
@@ -1171,10 +1212,10 @@ router.post("/conversations/:conversationId/mute", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 10. POST /api/messages/conversations/:conversationId/archive - Toggle archive
 // ─────────────────────────────────────────────────────────────────────────────
-router.post("/conversations/:conversationId/archive", async (req, res) => {
+router.post("/conversations/:conversationId/archive", requireAuth, async (req, res) => {
   try {
     const { conversationId } = req.params
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
 
     const conv = await Conversation.findOne({ conversationId })
     if (!conv) {
@@ -1197,7 +1238,7 @@ router.post("/conversations/:conversationId/archive", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 11. POST /api/messages/verify-integrity - Independent Cryptographic Audit
 // ─────────────────────────────────────────────────────────────────────────────
-router.post("/verify-integrity", async (req, res) => {
+router.post("/verify-integrity", requireAuth, async (req, res) => {
   try {
     const { ciphertext, iv, authTag, conversationId } = req.body
 
@@ -1229,9 +1270,9 @@ router.post("/verify-integrity", async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 12. GET /api/messages/sync - Synchronize missed messages and receipts
 // ─────────────────────────────────────────────────────────────────────────────
-router.get("/sync", async (req, res) => {
+router.get("/sync", requireAuth, async (req, res) => {
   try {
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
     const { conversationId, since } = req.query
 
     if (!conversationId || !since) {
@@ -1311,9 +1352,9 @@ router.get("/presence", (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 14. POST /api/messages/read - Authoritative read receipt confirmation
 // ─────────────────────────────────────────────────────────────────────────────
-router.post("/read", async (req, res) => {
+router.post("/read", requireAuth, async (req, res) => {
   try {
-    const currentUserId = req.user?.id || req.headers["x-wq-user-id"] || "bbc5fd04-2c10-430d-9a14-f29a2d60cccc"
+    const currentUserId = req.user.id
     const { conversationId, messageIds } = req.body
 
     if (!conversationId || !Array.isArray(messageIds) || messageIds.length === 0) {

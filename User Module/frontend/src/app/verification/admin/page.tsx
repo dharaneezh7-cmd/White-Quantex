@@ -21,8 +21,12 @@ import {
 } from "lucide-react"
 import { kycService } from "@/services/kyc/kycService"
 import { KycApplicationData } from "@/types"
+import { useAuthStore } from "@/stores/auth-store"
 
 export default function AdminVerificationPage() {
+  const { user } = useAuthStore()
+  const isAdmin = user?.primaryRole?.toUpperCase() === "ADMIN"
+
   const [applications, setApplications] = useState<KycApplicationData[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState<string>("ALL")
@@ -35,20 +39,28 @@ export default function AdminVerificationPage() {
   const [feedbackMessage, setFeedbackMessage] = useState<{ type: "success" | "error"; text: string } | null>(null)
 
   const loadApplications = async () => {
+    if (!isAdmin) {
+      setLoading(false)
+      return
+    }
     setLoading(true)
     try {
       const data = await kycService.getAdminApplications(statusFilter)
       setApplications(data)
     } catch (err: any) {
-      setFeedbackMessage({ type: "error", text: err.message || "Failed to load applications" })
+      setFeedbackMessage({ type: "error", text: err?.response?.data?.message || err.message || "Failed to load applications" })
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    loadApplications()
-  }, [statusFilter])
+    if (isAdmin) {
+      loadApplications()
+    } else {
+      setLoading(false)
+    }
+  }, [isAdmin, statusFilter])
 
   const handleReview = async () => {
     if (!selectedApp || !actionModal) return
@@ -62,7 +74,7 @@ export default function AdminVerificationPage() {
         reviewerNotes: reviewerNotes || `Reviewed and adjudicated as ${actionModal}`,
         actionRequiredReason: actionModal === "ACTION_REQUIRED" ? specificReason : undefined,
         rejectionReason: actionModal === "REJECT" ? specificReason : undefined,
-        reviewerId: "compliance-officer-desk",
+        reviewerId: user?.id || user?.email || "admin",
       }
 
       await kycService.reviewApplication(targetId, payload)
@@ -100,6 +112,30 @@ export default function AdminVerificationPage() {
   const actionRequiredCount = applications.filter((a) => a.status === "ACTION_REQUIRED").length
   const approvedCount = applications.filter((a) => a.status === "APPROVED").length
   const rejectedCount = applications.filter((a) => a.status === "REJECTED").length
+
+  if (!isAdmin) {
+    return (
+      <div className="min-h-[calc(100dvh-4rem)] flex items-center justify-center px-4 py-12">
+        <div className="max-w-md w-full rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-8 text-center space-y-4 shadow-sm">
+          <div className="mx-auto h-12 w-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-500">
+            <Lock className="h-6 w-6" />
+          </div>
+          <h1 className="text-xl font-extrabold text-slate-900 dark:text-zinc-100">
+            Administrator Access Required
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-zinc-400">
+            Only authenticated administrators can access the Statutory KYC Compliance Review Portal and review user applications.
+          </p>
+          <Link
+            to="/admin/login"
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm px-5 py-2.5 transition-colors"
+          >
+            Go to Admin Login
+          </Link>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">

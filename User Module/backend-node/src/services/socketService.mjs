@@ -176,8 +176,10 @@ export function initSocketIO(httpServer) {
 
     socket.on("typing:start", handleTypingStart)
     socket.on("typing_start", handleTypingStart)
+    socket.on("typing", handleTypingStart)
     socket.on("typing:stop", handleTypingStop)
     socket.on("typing_stop", handleTypingStop)
+    socket.on("stop_typing", handleTypingStop)
 
     // ── 5. Delivery & Read Receipt Synchronization ──────────────────────
     socket.on("message:delivered", async ({ conversationId, messageId }, ack) => {
@@ -196,7 +198,7 @@ export function initSocketIO(httpServer) {
       }
     })
 
-    socket.on("message:read", async ({ conversationId, messageIds }, ack) => {
+    const handleMessageRead = async ({ conversationId, messageIds }, ack) => {
       try {
         if (!conversationId || !Array.isArray(messageIds) || messageIds.length === 0) return
         await Message.updateMany(
@@ -221,11 +223,15 @@ export function initSocketIO(httpServer) {
         }
         io.to(`conversation:${conversationId}`).emit("message:read", payload)
         io.to(`conv_${conversationId}`).emit("messages_read", payload)
+        io.to(`conversation:${conversationId}`).emit("read_receipt", payload)
         if (typeof ack === "function") ack({ success: true })
       } catch (err) {
         if (typeof ack === "function") ack({ success: false, error: err.message })
       }
-    })
+    }
+
+    socket.on("message:read", handleMessageRead)
+    socket.on("mark_read", handleMessageRead)
 
     // ── 5b. Direct Socket Message Broadcasting ─────────────────────────
     socket.on("message:send", (data, ack) => {
@@ -493,6 +499,7 @@ export function notifyMessageRead(conversationId, readerWqUserId, messageIds) {
   }
   io.to(`conversation:${conversationId}`).emit("message:read", payload)
   io.to(`conv_${conversationId}`).emit("messages_read", payload)
+  io.to(`conversation:${conversationId}`).emit("read_receipt", payload)
 }
 
 export function notifyMessageReaction(conversationId, messageId, reactions) {
@@ -500,12 +507,14 @@ export function notifyMessageReaction(conversationId, messageId, reactions) {
   const payload = { conversationId, messageId, reactions }
   io.to(`conversation:${conversationId}`).emit("reaction:updated", payload)
   io.to(`conv_${conversationId}`).emit("message_reactions_update", payload)
+  io.to(`conversation:${conversationId}`).emit("message_reaction", payload)
 }
 
 export function notifyMessageEdited(conversationId, messageItem) {
   if (!io) return
   io.to(`conversation:${conversationId}`).emit("message:edited", messageItem)
   io.to(`conv_${conversationId}`).emit("message_edited", messageItem)
+  io.to(`conversation:${conversationId}`).emit("message_updated", messageItem)
 }
 
 export function notifyMessageDeleted(conversationId, messageId, mode) {

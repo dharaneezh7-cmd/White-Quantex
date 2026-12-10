@@ -1,13 +1,12 @@
 import React, { useState, useEffect, useCallback } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
+import { useQuery } from "@tanstack/react-query"
 import { motion, AnimatePresence } from "framer-motion"
 import {
   Search,
   Bell,
   Sun,
   Moon,
-  Menu,
-  X,
   User,
   Settings,
   LogOut,
@@ -18,12 +17,16 @@ import {
   MessageSquare,
   Building2,
   ExternalLink,
+  Wallet,
+  Menu,
 } from "lucide-react"
 import { cn, getInitials } from "../../lib/utils"
 import { NAV_LINKS } from "../../constants"
 import { useTheme } from "../../context/ThemeContext"
 import { useAuthStore } from "../../stores/auth-store"
+import { getSectionKeyForPath, useSectionControlStore } from "../../stores/section-control-store"
 import { authService } from "../../services/auth/authService"
+import { springApi } from "../../services/api/client"
 import { Button } from "../ui/button"
 import { Avatar, AvatarFallback, AvatarImage } from "../ui/avatar"
 import {
@@ -37,10 +40,24 @@ import {
 export const Navbar = React.memo(function Navbar() {
   const { theme, toggleTheme } = useTheme()
   const { user, isAuthenticated, clearAuth } = useAuthStore()
+  const { data: walletPayload } = useQuery<{ wallet?: { cashBalance?: number } }>({
+    queryKey: ["node-trading-wallet"],
+    queryFn: async () => {
+      const res = await springApi.get("/trading/wallet")
+      return res.data?.data
+    },
+    enabled: isAuthenticated,
+    staleTime: 5_000,
+  })
+  const cashBalance = walletPayload?.wallet?.cashBalance
+  const sections = useSectionControlStore((s) => s.sections)
+  const visibleNavLinks = NAV_LINKS.filter((link) => {
+    const key = getSectionKeyForPath(link.href)
+    return key ? sections[key] !== false : true
+  })
   const location = useLocation()
   const navigate = useNavigate()
   const [scrolled, setScrolled] = useState(false)
-  const [mobileOpen, setMobileOpen] = useState(false)
   const [activeWorkspace, setActiveWorkspace] = useState<"FOUNDER" | "INVESTOR">("FOUNDER")
 
   useEffect(() => {
@@ -60,10 +77,6 @@ export const Navbar = React.memo(function Navbar() {
     window.addEventListener("scroll", handleScroll, { passive: true })
     return () => window.removeEventListener("scroll", handleScroll)
   }, [])
-
-  useEffect(() => {
-    setMobileOpen(false)
-  }, [location.pathname])
 
   const handleSignOut = useCallback(async () => {
     try {
@@ -98,7 +111,7 @@ export const Navbar = React.memo(function Navbar() {
           </Link>
 
           <div className="hidden items-center gap-1 md:flex">
-            {NAV_LINKS.map((link) => {
+            {visibleNavLinks.map((link) => {
               const isActive = location.pathname.startsWith(link.href)
               return (
                 <Link
@@ -190,21 +203,8 @@ export const Navbar = React.memo(function Navbar() {
             <span className="sr-only">Toggle theme</span>
           </Button>
 
-          {/* Corporate & Venture Portal Link */}
-          <a
-            href="http://localhost:7001"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-zinc-300 hover:text-slate-900 dark:hover:text-white border border-slate-200/80 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/60 transition-colors mr-1 cursor-pointer"
-            title="Corporate Issuers & Startup Ventures Portal"
-          >
-            <Building2 className="h-3.5 w-3.5 text-[#00d09c]" />
-            <span>Company & Venture Portal</span>
-            <ExternalLink className="h-3 w-3 text-slate-400" />
-          </a>
-
-          {/* Auth Actions */}
-          <div className="hidden items-center gap-2 sm:flex">
+          {/* Auth Actions (Profile on mobile & desktop) */}
+          <div className="flex items-center gap-2">
             {isAuthenticated && user ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -221,6 +221,24 @@ export const Navbar = React.memo(function Navbar() {
                   <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800">
                     <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{user.displayName || `${user.firstName} ${user.lastName}`}</p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{user.email}</p>
+                  </div>
+
+                  <div className="mx-2 my-1.5 px-2.5 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Wallet className="h-3.5 w-3.5 text-emerald-600 dark:text-[#00d09c]" />
+                      <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Cash Balance
+                      </span>
+                    </div>
+                    <span className="text-xs font-black font-mono text-emerald-700 dark:text-[#00d09c]">
+                      {typeof cashBalance === "number"
+                        ? new Intl.NumberFormat("en-IN", {
+                            style: "currency",
+                            currency: "INR",
+                            maximumFractionDigits: 2,
+                          }).format(cashBalance)
+                        : "—"}
+                    </span>
                   </div>
 
                   <DropdownMenuItem asChild>
@@ -313,109 +331,43 @@ export const Navbar = React.memo(function Navbar() {
               </DropdownMenu>
             ) : (
               <>
-                <Link to="/login">
-                  <Button variant="ghost" size="sm" className="text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white text-xs font-semibold">
-                    Sign In
+                <Link to="/login" className="sm:hidden">
+                  <Button variant="ghost" size="sm" className="h-9 w-9 px-0 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white">
+                    <User className="h-4 w-4" />
+                    <span className="sr-only">Sign In</span>
                   </Button>
                 </Link>
-                <Link to="/register">
-                  <Button size="sm" className="bg-slate-900 hover:bg-black text-white dark:bg-white dark:hover:bg-slate-100 dark:text-slate-900 text-xs font-semibold shadow-xs">
-                    Get Started
-                  </Button>
-                </Link>
+                <div className="hidden sm:flex items-center gap-2">
+                  <Link to="/login">
+                    <Button variant="ghost" size="sm" className="text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white text-xs font-semibold">
+                      Sign In
+                    </Button>
+                  </Link>
+                  <Link to="/register">
+                    <Button size="sm" className="bg-slate-900 hover:bg-black text-white dark:bg-white dark:hover:bg-slate-100 dark:text-slate-900 text-xs font-semibold shadow-xs">
+                      Get Started
+                    </Button>
+                  </Link>
+                </div>
               </>
             )}
           </div>
 
-          {/* Mobile Hamburger */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              if (window.location.pathname.startsWith("/community")) {
-                window.dispatchEvent(new CustomEvent("toggle-community-mobile-menu"))
-              } else {
-                setMobileOpen(!mobileOpen)
-              }
-            }}
-            className="h-9 w-9 px-0 text-slate-600 dark:text-slate-300 md:hidden cursor-pointer"
-          >
-            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-            <span className="sr-only">Toggle menu</span>
-          </Button>
+          {/* Community Mobile Menu Toggle */}
+          {location.pathname.startsWith("/community") && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => window.dispatchEvent(new CustomEvent("toggle-community-mobile-menu"))}
+              className="md:hidden h-9 w-9 px-0 text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800"
+              aria-label="Toggle community menu"
+            >
+              <Menu className="h-5 w-5" />
+              <span className="sr-only">Toggle community menu</span>
+            </Button>
+          )}
         </div>
       </nav>
-
-      {/* Mobile Navigation Drawer */}
-      <AnimatePresence>
-        {mobileOpen && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.2 }}
-            className="border-b border-slate-200/80 bg-white/95 backdrop-blur-xl dark:border-slate-800 dark:bg-[#09090b]/95 md:hidden overflow-hidden"
-          >
-            <div className="space-y-1 px-4 py-3">
-              {NAV_LINKS.map((link) => (
-                <Link
-                  key={link.label}
-                  to={link.href}
-                  onClick={() => setMobileOpen(false)}
-                  className={cn(
-                    "block px-3 py-2 text-sm font-medium rounded-lg transition-colors",
-                    location.pathname.startsWith(link.href)
-                      ? "bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white font-semibold"
-                      : "text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/50"
-                  )}
-                >
-                  {link.label}
-                </Link>
-              ))}
-
-              <div className="pt-2 mt-2 border-t border-slate-100 dark:border-slate-800">
-                {isAuthenticated ? (
-                  <div className="space-y-1">
-                    <Link
-                      to="/profile"
-                      onClick={() => setMobileOpen(false)}
-                      className="flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-slate-600 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                    >
-                      <User className="h-4 w-4" /> Profile
-                    </Link>
-                    <Link
-                      to="/dashboard"
-                      onClick={() => setMobileOpen(false)}
-                      className="flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-slate-600 dark:text-slate-300 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                    >
-                      <LayoutDashboard className="h-4 w-4" /> Dashboard
-                    </Link>
-                    <button
-                      onClick={handleSignOut}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 text-sm font-medium text-red-600 dark:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/20 text-left"
-                    >
-                      <LogOut className="h-4 w-4" /> Sign Out
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 pt-1">
-                    <Link to="/login" className="flex-1" onClick={() => setMobileOpen(false)}>
-                      <Button variant="outline" size="sm" className="w-full text-xs font-semibold">
-                        Sign In
-                      </Button>
-                    </Link>
-                    <Link to="/register" className="flex-1" onClick={() => setMobileOpen(false)}>
-                      <Button size="sm" className="w-full bg-slate-900 hover:bg-black text-white dark:bg-white dark:hover:bg-slate-100 dark:text-slate-900 text-xs font-semibold">
-                        Get Started
-                      </Button>
-                    </Link>
-                  </div>
-                )}
-              </div>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </header>
   )
 })

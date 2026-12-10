@@ -1,3 +1,7 @@
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\admin\controller\AdminPortalController.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\admin\controller\SectionStatusController.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\admin\entity\PlatformSectionControlEntity.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\admin\repository\PlatformSectionControlRepository.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\controller\AuthController.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\dto\RecordActivityRequest.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\dto\UpdateProfileRequest.java
@@ -62,6 +66,8 @@ C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\kyc\dto\KycSubmitRequest.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\kyc\entity\KycApplicationEntity.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\kyc\repository\KycApplicationRepository.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\controller\LiveStockController.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\controller\LiveTradingController.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\controller\MarketController.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\controller\MarketDataController.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\dto\CandleDto.java
@@ -75,6 +81,9 @@ C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\entity\CompanyPriceCandleEntity.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\entity\CompanyPriceCurrentEntity.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\entity\CompanyPriceHistoryEntity.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\entity\LiveStockHolding.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\entity\LiveTradeOrder.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\entity\LiveTradingWallet.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\entity\MarketDataIngestionLogEntity.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\entity\MarketDataSyncStateEntity.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\entity\PriceAlertEntity.java
@@ -83,11 +92,15 @@ C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\repository\CompanyPriceCandleRepository.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\repository\CompanyPriceCurrentRepository.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\repository\CompanyPriceHistoryRepository.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\repository\LiveStockHoldingRepository.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\repository\LiveTradeOrderRepository.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\repository\LiveTradingWalletRepository.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\repository\MarketDataIngestionLogRepository.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\repository\MarketDataSyncStateRepository.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\repository\PriceAlertRepository.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\service\HistoricalBackfillService.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\service\HistoricalPriceService.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\service\LiveStockMarketService.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\service\MarketPriceService.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\market\service\PriceIngestionService.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\security\JwtAuthenticationFilter.java

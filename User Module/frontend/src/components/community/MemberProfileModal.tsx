@@ -18,6 +18,7 @@ import { useAuthStore } from "../../stores/auth-store"
 
 export interface ProfileMemberData {
   id: string
+  wqUserId?: string
   name: string
   username?: string
   headline?: string
@@ -294,7 +295,7 @@ export function MemberProfileModal({
   onToggleFollow,
 }: MemberProfileModalProps) {
   const navigate = useNavigate()
-  const { user: authUser } = useAuthStore()
+  const { user: authUser, isAuthenticated } = useAuthStore()
   const [copiedLink, setCopiedLink] = useState(false)
   const [messageSent, setMessageSent] = useState(false)
   const [likedPosts, setLikedPosts] = useState<Record<string, boolean>>({})
@@ -362,13 +363,16 @@ export function MemberProfileModal({
   }
 
   const handleSendMessage = () => {
+    if (!isAuthenticated || !authUser) {
+      navigate("/login")
+      onClose()
+      return
+    }
     setMessageSent(true)
     setTimeout(() => {
       setMessageSent(false)
-      const targetWqId = (member as any).wqUserId || member.id || username
-      const targetUser = member.username || username
-      const targetDisplay = displayName
-      navigate(`/messages?user=${encodeURIComponent(targetWqId)}&username=${encodeURIComponent(targetUser)}&name=${encodeURIComponent(targetDisplay)}`)
+      const targetUserId = member.wqUserId || member.id
+      navigate(`/messages?userId=${encodeURIComponent(targetUserId)}`)
       onClose()
     }, 400)
   }

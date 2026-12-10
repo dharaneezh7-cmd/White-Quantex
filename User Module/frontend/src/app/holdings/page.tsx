@@ -43,6 +43,7 @@ export default function HoldingsPage() {
     queryKey: ["user-holdings"],
     queryFn: () => holdingsService.getHoldings(),
     staleTime: 30000,
+    refetchOnMount: "always",
   })
 
   const summary = holdingsData?.summary

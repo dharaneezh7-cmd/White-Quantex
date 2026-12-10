@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -109,14 +110,56 @@ public class AuthController {
             return ResponseEntity.badRequest().body(ApiResponse.error("Email address already registered."));
         }
 
+        String fullName = req.getName() != null ? req.getName().trim() : "";
+        String derivedFirst = req.getFirstName() != null ? req.getFirstName().trim() : "";
+        String derivedLast = req.getLastName() != null ? req.getLastName().trim() : "";
+        if (derivedFirst.isEmpty() && !fullName.isEmpty()) {
+            int spaceIdx = fullName.indexOf(' ');
+            if (spaceIdx > 0) {
+                derivedFirst = fullName.substring(0, spaceIdx).trim();
+                derivedLast = fullName.substring(spaceIdx + 1).trim();
+            } else {
+                derivedFirst = fullName;
+            }
+        }
+        String displayName = !fullName.isEmpty()
+                ? fullName
+                : ((derivedFirst + " " + derivedLast).trim().isEmpty() ? "User" : (derivedFirst + " " + derivedLast).trim());
+
+        LocalDate dob = null;
+        if (req.getDateOfBirth() != null && !req.getDateOfBirth().isBlank()) {
+            try {
+                dob = LocalDate.parse(req.getDateOfBirth().trim());
+            } catch (Exception e) {
+                return ResponseEntity.badRequest().body(ApiResponse.error("Invalid date of birth format. Expected YYYY-MM-DD."));
+            }
+        }
+
+        String city = req.getCity() != null ? req.getCity().trim() : null;
+        String state = req.getState() != null ? req.getState().trim() : null;
+        String country = req.getCountry() != null ? req.getCountry().trim() : null;
+        List<String> locParts = new java.util.ArrayList<>();
+        if (city != null && !city.isEmpty()) locParts.add(city);
+        if (state != null && !state.isEmpty()) locParts.add(state);
+        if (country != null && !country.isEmpty()) locParts.add(country);
+        String combinedLocation = locParts.isEmpty() ? null : String.join(", ", locParts);
+
         UserEntity user = UserEntity.builder()
                 .email(req.getEmail())
                 .passwordHash(passwordEncoder.encode(req.getPassword() != null ? req.getPassword() : "defaultPass"))
-                .firstName(req.getFirstName())
-                .lastName(req.getLastName())
-                .displayName((req.getFirstName() != null ? req.getFirstName() : "User") + " " + (req.getLastName() != null ? req.getLastName() : ""))
+                .firstName(derivedFirst.isEmpty() ? "User" : derivedFirst)
+                .lastName(derivedLast)
+                .displayName(displayName)
                 .username((req.getEmail() != null ? req.getEmail().split("@")[0] : "user") + "_" + UUID.randomUUID().toString().substring(0, 4))
-                .primaryRole(req.getRole() != null ? req.getRole() : "INVESTOR")
+                .age(req.getAge())
+                .occupation(req.getOccupation() != null ? req.getOccupation().trim() : null)
+                .dateOfBirth(dob)
+                .gender(req.getGender() != null ? req.getGender().trim() : null)
+                .city(city)
+                .state(state)
+                .country(country)
+                .location(combinedLocation)
+                .primaryRole(req.getRole() != null && !req.getRole().isBlank() ? req.getRole() : "USER")
                 .verificationLevel("NONE")
                 .kycStatus("NOT_STARTED")
                 .trustScore(40)
@@ -570,11 +613,19 @@ public class AuthController {
 
     @Data
     public static class RegisterRequest {
+        private String name;
         private String firstName;
         private String lastName;
         private String email;
         private String password;
         private String role;
+        private Integer age;
+        private String occupation;
+        private String dateOfBirth;
+        private String gender;
+        private String city;
+        private String state;
+        private String country;
     }
 
     @Data

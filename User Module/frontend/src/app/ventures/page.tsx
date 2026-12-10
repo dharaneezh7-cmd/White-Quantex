@@ -119,7 +119,8 @@ export default function VenturesPage() {
   const [orderFilter, setOrderFilter] = useState<"ALL" | "FILLED" | "PENDING">("ALL")
 
   const queryClient = useQueryClient()
-  const { user } = useAuthStore()
+  const { user, isAuthenticated } = useAuthStore()
+  const isGuest = !isAuthenticated || !user
   const userId = user?.id || (user as any)?.wqUserId || "anon"
 
   // ── Spring Boot Financial Truth Engine Queries (Independent Venture Datasets) ──
@@ -133,6 +134,7 @@ export default function VenturesPage() {
   const { data: backendPositions } = useQuery({
     queryKey: ["ventures", "positions", userId],
     queryFn: () => exploreService.getVenturePositions(),
+    enabled: !isGuest,
     staleTime: 60_000,
     retry: false,
   })
@@ -140,6 +142,7 @@ export default function VenturesPage() {
   const { data: backendOrders } = useQuery({
     queryKey: ["ventures", "orders", userId, orderFilter],
     queryFn: () => exploreService.getVentureOrders(orderFilter),
+    enabled: !isGuest,
     staleTime: 60_000,
     retry: false,
   })
@@ -147,6 +150,7 @@ export default function VenturesPage() {
   const { data: backendNews } = useQuery({
     queryKey: ["ventures", "news", newsCompanyFilter, newsTypeFilter],
     queryFn: () => exploreService.getVentureNews(newsCompanyFilter, newsTypeFilter),
+    enabled: !isGuest,
     staleTime: 60_000,
     retry: false,
   })
@@ -907,6 +911,10 @@ export default function VenturesPage() {
           selectedSchemeDetail={selectedSchemeDetail}
           onClose={() => setSelectedSchemeDetail(null)}
           onParticipate={(scheme) => {
+            if (isGuest) {
+              navigate("/login")
+              return
+            }
             setSelectedSchemeDetail(null)
             triggerToast(`Allocation order initiated for ${scheme.name} (${scheme.code}). Statutory escrow contract created.`)
           }}

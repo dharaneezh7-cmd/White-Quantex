@@ -3,6 +3,7 @@ package com.whitequantex.users.entity;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
@@ -51,6 +52,12 @@ public class UserEntity {
     @Column(columnDefinition = "TEXT")
     private String githubUrl;
     private String phone;
+    private Integer age;
+    private String occupation;
+    private LocalDate dateOfBirth;
+    private String gender;
+    private String city;
+    private String state;
     private String country;
 
     @Builder.Default

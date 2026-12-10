@@ -2,7 +2,7 @@ import { Router } from "express"
 import { Follow } from "../models/Follow.mjs"
 import { Member } from "../models/Member.mjs"
 import { Notification } from "../models/Notification.mjs"
-import { authMiddleware } from "../middleware/auth.mjs"
+import { authMiddleware, requireAuth } from "../middleware/auth.mjs"
 
 const router = Router()
 router.use(authMiddleware)
@@ -86,7 +86,7 @@ router.get("/:userId/status", async (req, res) => {
 })
 
 // POST /api/follows/:userId - Follow User
-router.post("/:userId", async (req, res) => {
+router.post("/:userId", requireAuth, async (req, res) => {
   try {
     const targetUserId = req.params.userId
     const rawFollower = req.user?.id || req.headers["x-wq-user-id"]
@@ -318,7 +318,7 @@ router.get("/:userId/following", async (req, res) => {
 })
 
 // DELETE /api/follows/:userId - Unfollow User
-router.delete("/:userId", async (req, res) => {
+router.delete("/:userId", requireAuth, async (req, res) => {
   try {
     const targetUserId = req.params.userId
     const rawFollower = req.user?.id || req.headers["x-wq-user-id"]
@@ -376,7 +376,7 @@ router.delete("/:userId", async (req, res) => {
 })
 
 // POST /api/follows/:userId/private-access - Toggle private access for a follower (Author Only)
-router.post("/:userId/private-access", async (req, res) => {
+router.post("/:userId/private-access", requireAuth, async (req, res) => {
   try {
     const targetFollowerId = req.params.userId
     const currentUserId = req.user?.id || req.headers["x-wq-user-id"]

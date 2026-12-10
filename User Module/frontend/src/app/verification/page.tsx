@@ -25,9 +25,12 @@ import {
 } from "lucide-react"
 import { kycService, KycUploadResult } from "@/services/kyc/kycService"
 import { KycApplicationData, KycStatus, KycStatusResponse } from "@/types"
+import { useAuthStore } from "@/stores/auth-store"
 
 export default function VerificationHubPage() {
   const navigate = useNavigate()
+  const { user } = useAuthStore()
+  const isAdmin = user?.primaryRole?.toUpperCase() === "ADMIN"
 
   // Loading & Data State
   const [loading, setLoading] = useState(true)
@@ -221,17 +224,19 @@ export default function VerificationHubPage() {
           </p>
         </div>
 
-        {/* Admin Quick Switch (For compliance auditing) */}
-        <div className="flex items-center gap-3">
-          <Link
-            to="/verification/admin"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800 transition-colors shadow-xs"
-          >
-            <UserCheck className="h-3.5 w-3.5 text-indigo-500" />
-            <span>Compliance Officer Desk</span>
-            <ExternalLink className="h-3 w-3 text-slate-400" />
-          </Link>
-        </div>
+        {/* Admin Quick Switch (Only visible to authenticated ADMIN users) */}
+        {isAdmin && (
+          <div className="flex items-center gap-3">
+            <Link
+              to="/verification/admin"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800 transition-colors shadow-xs"
+            >
+              <UserCheck className="h-3.5 w-3.5 text-indigo-500" />
+              <span>Compliance Officer Desk</span>
+              <ExternalLink className="h-3 w-3 text-slate-400" />
+            </Link>
+          </div>
+        )}
       </div>
 
       {/* ── Global Alert Notifications ───────────────────────────────────── */}

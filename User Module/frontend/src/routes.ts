@@ -35,6 +35,8 @@ export default [
 
   // ── Auth Routes ──────────────────────────────────────────────────────────
   route("login", "app/(auth)/login/page.tsx"),
+  route("admin/login", "app/(auth)/admin-login/page.tsx"),
+  route("admin-login", "app/(auth)/admin-login/page.tsx", { id: "admin-login-alias" }),
   route("register", "app/(auth)/register/page.tsx"),
   route("forgot-password", "app/(auth)/forgot-password/page.tsx"),
   route("reset-password", "app/(auth)/reset-password/page.tsx"),

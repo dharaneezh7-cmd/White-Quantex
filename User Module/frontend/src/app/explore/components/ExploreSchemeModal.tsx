@@ -1,6 +1,8 @@
 import React from "react"
+import { useNavigate } from "react-router"
 import { PieChart, X, Layers, CheckCircle2, DollarSign } from "lucide-react"
 import type { MutualScheme } from "../../../services/explore/exploreService"
+import { useAuthStore } from "../../../stores/auth-store"
 
 export interface ExploreSchemeModalProps {
   selectedSchemeDetail: MutualScheme | null
@@ -13,6 +15,10 @@ export function ExploreSchemeModal({
   onClose,
   onParticipate,
 }: ExploreSchemeModalProps) {
+  const navigate = useNavigate()
+  const { user, isAuthenticated } = useAuthStore()
+  const isGuest = !isAuthenticated || !user
+
   if (!selectedSchemeDetail) return null
 
   return (
@@ -141,7 +147,13 @@ export function ExploreSchemeModal({
           </button>
           <button
             type="button"
-            onClick={() => onParticipate(selectedSchemeDetail)}
+            onClick={() => {
+              if (isGuest) {
+                navigate("/login")
+                return
+              }
+              onParticipate(selectedSchemeDetail)
+            }}
             className="px-4 py-2 rounded-xl text-xs font-bold bg-purple-600 hover:bg-purple-700 text-white transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs active:scale-95"
           >
             <DollarSign className="h-3.5 w-3.5" />

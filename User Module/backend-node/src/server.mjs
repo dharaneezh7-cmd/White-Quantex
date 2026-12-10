@@ -1,3 +1,8 @@
+try {
+  if (typeof process.loadEnvFile === "function") {
+    process.loadEnvFile()
+  }
+} catch {}
 import http from "http"
 import app from "./app.mjs"
 import { connectDB } from "./config/database.mjs"

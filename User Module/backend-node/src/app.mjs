@@ -10,8 +10,15 @@ import followsRouter from "./routes/follows.mjs"
 import membersRouter from "./routes/members.mjs"
 import notificationsRouter from "./routes/notifications.mjs"
 import messagesRouter from "./routes/messages.mjs"
+import stockRoutes from "./routes/stockRoutes.mjs"
+import holdingRoutes from "./routes/holdingRoutes.mjs"
+import tradingRoutes from "./routes/tradingRoutes.mjs"
+import { requireNotBanned } from "./middleware/auth.mjs"
 
 const app = express()
+
+// Trust local/Vite reverse proxy
+app.set("trust proxy", 1)
 
 // ── Security Hardening: Helmet with strict headers ───────────────────────────
 app.use(helmet({ contentSecurityPolicy: false }))
@@ -60,29 +67,41 @@ const mutationLimiter = rateLimit({
   message: { success: false, message: "Action rate limit reached. Please wait before creating more content." },
 })
 
-app.use("/api/", globalLimiter)
+app.use("/api/", (req, res, next) => {
+  if (req.path.startsWith("/stocks/stream")) return next()
+  return globalLimiter(req, res, next)
+})
 app.use(express.json({ limit: "5mb" }))
 
-// ── Apply routes with mutation rate limiting on write operations ─────────────
+// ── Apply routes with mutation rate limiting & ban enforcement ──────────────
 app.use("/api/health", healthRouter)
-app.use("/api/posts", (req, res, next) => {
+app.use("/api/posts", requireNotBanned, (req, res, next) => {
   if (["POST", "PUT", "DELETE"].includes(req.method)) return mutationLimiter(req, res, next)
   next()
 }, postsRouter)
-app.use("/api/communities", (req, res, next) => {
+app.use("/api/communities", requireNotBanned, (req, res, next) => {
   if (["POST", "PUT", "DELETE"].includes(req.method)) return mutationLimiter(req, res, next)
   next()
 }, communitiesRouter)
-app.use("/api/follows", (req, res, next) => {
+app.use("/api/follows", requireNotBanned, (req, res, next) => {
   if (["POST", "DELETE"].includes(req.method)) return mutationLimiter(req, res, next)
   next()
 }, followsRouter)
-app.use("/api/members", membersRouter)
-app.use("/api/notifications", notificationsRouter)
-app.use("/api/messages", (req, res, next) => {
+app.use("/api/members", requireNotBanned, membersRouter)
+app.use("/api/notifications", requireNotBanned, notificationsRouter)
+app.use("/api/messages", requireNotBanned, (req, res, next) => {
   if (["POST", "DELETE"].includes(req.method)) return mutationLimiter(req, res, next)
   next()
 }, messagesRouter)
+app.use("/api/stocks", stockRoutes)
+app.use("/api/holdings", (req, res, next) => {
+  if (["POST", "PUT", "DELETE"].includes(req.method)) return mutationLimiter(req, res, next)
+  next()
+}, holdingRoutes)
+app.use("/api/trading", (req, res, next) => {
+  if (["POST", "PUT", "DELETE"].includes(req.method)) return mutationLimiter(req, res, next)
+  next()
+}, tradingRoutes)
 
 // 404 handler
 app.use((req, res) => {

@@ -58,7 +58,7 @@ export default function ViewProfilePage() {
   const params = useParams()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const { user: authUser } = useAuthStore()
+  const { user: authUser, isAuthenticated } = useAuthStore()
 
   // Target identifier from URL param or query string
   const targetId = params.username || searchParams.get("u") || searchParams.get("id") || "elenavoss"
@@ -432,6 +432,10 @@ export default function ViewProfilePage() {
                           variant="outline"
                           data-testid="profile-message-btn"
                           onClick={() => {
+                            if (!isAuthenticated || !authUser) {
+                              navigate("/login")
+                              return
+                            }
                             const targetWqId = member?.wqUserId || member?.id || username
                             const targetUser = member?.username || username
                             const targetDisplay = member?.name || displayName

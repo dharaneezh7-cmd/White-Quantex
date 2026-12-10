@@ -15,6 +15,8 @@ import org.springframework.core.io.UrlResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -367,13 +369,27 @@ public class KycController {
         ));
     }
 
+    private UserEntity resolveAuthenticatedAdmin() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof UUID principalUserId) {
+            return userRepository.findById(principalUserId)
+                    .filter(u -> Boolean.TRUE.equals(u.getIsActive()) && "ADMIN".equalsIgnoreCase(u.getPrimaryRole()))
+                    .orElse(null);
+        }
+        return null;
+    }
+
     // ── 5. GET /api/kyc/admin/applications - Compliance Reviewer Queue ─────────
     @GetMapping("/admin/applications")
     public ResponseEntity<ApiResponse<List<KycApplicationDto>>> getReviewerApplications(
-            @RequestParam(required = false, defaultValue = "ALL") String status,
-            @RequestHeader(value = "X-WQ-User-Role", required = false) String userRoleHeader
+            @RequestParam(required = false, defaultValue = "ALL") String status
     ) {
-        // Enforce compliance officer / reviewer access
+        UserEntity admin = resolveAuthenticatedAdmin();
+        if (admin == null) {
+            return ResponseEntity.status(403)
+                    .body(ApiResponse.error("Administrator authentication required."));
+        }
+
         List<KycApplicationEntity> list;
         if ("ALL".equalsIgnoreCase(status)) {
             list = kycRepository.findAllByOrderByCreatedAtDesc();
@@ -389,10 +405,14 @@ public class KycController {
     @PostMapping("/admin/applications/{applicationId}/review")
     public ResponseEntity<ApiResponse<KycApplicationDto>> reviewApplication(
             @PathVariable String applicationId,
-            @RequestBody KycReviewRequest req,
-            @RequestHeader(value = "X-WQ-User-Id", required = false) String reviewerIdHeader,
-            @RequestHeader(value = "X-WQ-User-Role", required = false) String userRoleHeader
+            @RequestBody KycReviewRequest req
     ) {
+        UserEntity admin = resolveAuthenticatedAdmin();
+        if (admin == null) {
+            return ResponseEntity.status(403)
+                    .body(ApiResponse.error("Administrator authentication required."));
+        }
+
         KycApplicationEntity app = kycRepository.findByApplicationId(applicationId).orElse(null);
         if (app == null) {
             try {
@@ -409,7 +429,7 @@ public class KycController {
             return ResponseEntity.badRequest().body(ApiResponse.error("Invalid review action. Allowed: APPROVE, ACTION_REQUIRED, REJECT."));
         }
 
-        String reviewerId = reviewerIdHeader != null ? reviewerIdHeader : "reviewer-compliance-officer";
+        String reviewerId = admin.getId().toString();
         String newStatus;
         Instant now = Instant.now();
 

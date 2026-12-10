@@ -2,7 +2,7 @@ import { Router } from "express"
 import { Community } from "../models/Community.mjs"
 import { CommunityMessage } from "../models/CommunityMessage.mjs"
 import { Member } from "../models/Member.mjs"
-import { authMiddleware, requireAuth } from "../middleware/auth.mjs"
+import { authMiddleware, requireAuth, isVerifiedAdmin } from "../middleware/auth.mjs"
 import { sanitizeHtml } from "../utils/security.mjs"
 
 const router = Router()
@@ -10,9 +10,32 @@ const router = Router()
 // Apply authentication middleware to all routes (populates req.user if present)
 router.use(authMiddleware)
 
-function formatCommunity(c, userId) {
+function canAccessCommunity(c, userId, adminOk) {
+  return Boolean(
+    !c.isPrivate ||
+    adminOk ||
+    (userId &&
+      (c.createdByWqUserId === userId ||
+        (c.members || []).includes(userId) ||
+        (c.moderatorWqUserIds || []).includes(userId)))
+  )
+}
+
+function isCommunityModeratorOrOwner(c, userId, adminOk) {
+  return Boolean(
+    adminOk ||
+    (userId &&
+      (c.createdByWqUserId === userId ||
+        (c.moderatorWqUserIds || []).includes(userId)))
+  )
+}
+
+function formatCommunity(c, userId, adminOk = false) {
   const isOwner = Boolean(userId && c.createdByWqUserId === userId)
+  const isModerator = Boolean(userId && (c.moderatorWqUserIds || []).includes(userId))
   const isJoined = Boolean(userId && (c.members || []).includes(userId))
+  const hasAccess = canAccessCommunity(c, userId, adminOk)
+  const canModerate = isCommunityModeratorOrOwner(c, userId, adminOk)
 
   return {
     id: c._id.toString(),
@@ -25,9 +48,14 @@ function formatCommunity(c, userId) {
     membersCount: c.memberCount || 1,
     postCount: c.postCount || 0,
     isPrivate: Boolean(c.isPrivate),
-    rules: c.rules || [],
+    hasAccess,
+    isModerator,
+    moderatorWqUserIds: hasAccess ? (c.moderatorWqUserIds || []) : [],
+    hasPendingJoinRequest: Boolean(userId && (c.joinRequests || []).some((r) => r.wqUserId === userId)),
+    pendingJoinRequestsCount: canModerate ? (c.joinRequests || []).length : 0,
+    rules: hasAccess ? (c.rules || []) : [],
     categories: c.categories || [],
-    members: c.members || [],
+    members: hasAccess ? (c.members || []) : [],
     createdBy: c.createdByWqUserId,
     ownerId: c.createdByWqUserId,
     ownerName: c.ownerName || (isOwner ? "You" : "Community Lead"),
@@ -39,13 +67,14 @@ function formatCommunity(c, userId) {
   }
 }
 
-// GET /api/communities - List all hubs
+// GET /api/communities - List all hubs (private hubs are listed but access-restricted)
 router.get("/", async (req, res) => {
   try {
     const communities = await Community.find().sort({ memberCount: -1 }).lean()
     const userId = req.user?.id
+    const adminOk = await isVerifiedAdmin(req)
 
-    const formatted = communities.map((c) => formatCommunity(c, userId))
+    const formatted = communities.map((c) => formatCommunity(c, userId, adminOk))
 
     res.json({
       success: true,
@@ -70,11 +99,26 @@ router.get("/:id", async (req, res) => {
     }
 
     const userId = req.user?.id
+    const adminOk = await isVerifiedAdmin(req)
+    if (!canAccessCommunity(c, userId, adminOk)) {
+      return res.status(403).json({ success: false, message: "This community is private." })
+    }
+
+    const formatted = formatCommunity(c, userId, adminOk)
+    const memberDocs = await Member.find({ wqUserId: { $in: c.members || [] } })
+      .select("wqUserId name username avatarUrl")
+      .lean()
+    formatted.memberDetails = memberDocs.map((m) => ({
+      wqUserId: m.wqUserId,
+      name: m.name || m.username || m.wqUserId,
+      username: m.username || "",
+      avatarUrl: m.avatarUrl || "",
+    }))
 
     res.json({
       success: true,
       message: "Community details retrieved",
-      data: formatCommunity(c, userId),
+      data: formatted,
       timestamp: new Date().toISOString(),
     })
   } catch (err) {
@@ -174,19 +218,27 @@ router.put("/:id", requireAuth, async (req, res) => {
   }
 })
 
-// DELETE /api/communities/:id - Delete Hub (Owner Only)
-router.delete("/:id", requireAuth, async (req, res) => {
+// DELETE /api/communities/:id - Delete Hub (Owner or Verified Admin)
+router.delete("/:id", async (req, res) => {
   try {
+    const adminAuthorized = await isVerifiedAdmin(req)
+    if (!req.user?.id && !adminAuthorized) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required. Please sign in to perform this action.",
+      })
+    }
+
     const comm = await Community.findById(req.params.id)
     if (!comm) {
       return res.status(404).json({ success: false, message: "Community hub not found." })
     }
 
-    // Enforce ownership authorization
-    if (comm.createdByWqUserId !== req.user.id) {
+    // Enforce ownership or verified admin authorization
+    if (comm.createdByWqUserId !== req.user?.id && !adminAuthorized) {
       return res.status(403).json({
         success: false,
-        message: "Forbidden. Only the hub owner can delete this community hub.",
+        message: "Forbidden. Only the hub owner or an admin can delete this community hub.",
       })
     }
 
@@ -211,6 +263,10 @@ router.post("/:id/join", requireAuth, async (req, res) => {
 
     if (!comm) {
       return res.status(404).json({ success: false, message: "Community not found" })
+    }
+
+    if (comm.isPrivate && !canAccessCommunity(comm, wqUserId, await isVerifiedAdmin(req))) {
+      return res.status(403).json({ success: false, message: "This community is private." })
     }
 
     if (!comm.members.includes(wqUserId)) {
@@ -240,6 +296,10 @@ router.delete("/:id/join", requireAuth, async (req, res) => {
       return res.status(404).json({ success: false, message: "Community not found" })
     }
 
+    if (comm.isPrivate && !canAccessCommunity(comm, wqUserId, await isVerifiedAdmin(req))) {
+      return res.status(403).json({ success: false, message: "This community is private." })
+    }
+
     if (comm.members.includes(wqUserId)) {
       comm.members = comm.members.filter((m) => m !== wqUserId)
       comm.memberCount = comm.members.length
@@ -264,6 +324,11 @@ router.get("/:id/messages", async (req, res) => {
     const comm = await Community.findOne(isObjectId ? { _id: req.params.id } : { slug: req.params.id }).lean()
     if (!comm) {
       return res.status(404).json({ success: false, message: "Community not found" })
+    }
+
+    const adminOk = await isVerifiedAdmin(req)
+    if (!canAccessCommunity(comm, req.user?.id, adminOk)) {
+      return res.status(403).json({ success: false, message: "This community is private." })
     }
 
     const commId = comm._id.toString()
@@ -303,6 +368,11 @@ router.post("/:id/messages", requireAuth, async (req, res) => {
     const comm = await Community.findOne(isObjectId ? { _id: req.params.id } : { slug: req.params.id })
     if (!comm) {
       return res.status(404).json({ success: false, message: "Community not found" })
+    }
+
+    const adminOk = await isVerifiedAdmin(req)
+    if (!canAccessCommunity(comm, req.user?.id, adminOk)) {
+      return res.status(403).json({ success: false, message: "This community is private." })
     }
 
     const { content, mediaUrl } = req.body
@@ -395,6 +465,236 @@ router.post("/:id/messages/:msgId/reaction", requireAuth, async (req, res) => {
       message: "Reaction updated",
       data: msg.reactions,
       timestamp: new Date().toISOString(),
+    })
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message })
+  }
+})
+
+// ── Private Community Join Requests & Moderators (Max 4) ─────────────────────
+
+async function findCommunityByParam(idOrSlug) {
+  const isObjectId = /^[0-9a-fA-F]{24}$/.test(idOrSlug)
+  return Community.findOne(isObjectId ? { _id: idOrSlug } : { slug: idOrSlug })
+}
+
+// POST /api/communities/:id/join-request - Request to join a private community
+router.post("/:id/join-request", requireAuth, async (req, res) => {
+  try {
+    const comm = await findCommunityByParam(req.params.id)
+    if (!comm) {
+      return res.status(404).json({ success: false, message: "Community not found" })
+    }
+
+    const userId = req.user.id
+    if (comm.createdByWqUserId === userId || (comm.members || []).includes(userId)) {
+      return res.status(400).json({ success: false, message: "You are already a member of this community." })
+    }
+
+    const alreadyPending = (comm.joinRequests || []).some((r) => r.wqUserId === userId)
+    if (alreadyPending) {
+      return res.json({
+        success: true,
+        message: "Join request already pending.",
+        data: { id: comm._id.toString(), hasPendingJoinRequest: true },
+      })
+    }
+
+    comm.joinRequests = comm.joinRequests || []
+    comm.joinRequests.push({
+      wqUserId: userId,
+      name: req.user.name || "",
+      username: req.user.username || "",
+      avatarUrl: req.user.avatarUrl || "",
+      requestedAt: new Date(),
+    })
+    await comm.save()
+
+    res.status(201).json({
+      success: true,
+      message: "Join request submitted. Awaiting moderator or owner approval.",
+      data: { id: comm._id.toString(), hasPendingJoinRequest: true },
+    })
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message })
+  }
+})
+
+// DELETE /api/communities/:id/join-request - Cancel own pending join request
+router.delete("/:id/join-request", requireAuth, async (req, res) => {
+  try {
+    const comm = await findCommunityByParam(req.params.id)
+    if (!comm) {
+      return res.status(404).json({ success: false, message: "Community not found" })
+    }
+
+    const userId = req.user.id
+    comm.joinRequests = (comm.joinRequests || []).filter((r) => r.wqUserId !== userId)
+    await comm.save()
+
+    res.json({
+      success: true,
+      message: "Join request cancelled.",
+      data: { id: comm._id.toString(), hasPendingJoinRequest: false },
+    })
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message })
+  }
+})
+
+// GET /api/communities/:id/join-requests - List pending join requests (Moderator, Owner, or Admin only)
+router.get("/:id/join-requests", requireAuth, async (req, res) => {
+  try {
+    const comm = await findCommunityByParam(req.params.id)
+    if (!comm) {
+      return res.status(404).json({ success: false, message: "Community not found" })
+    }
+
+    const adminOk = await isVerifiedAdmin(req)
+    if (!isCommunityModeratorOrOwner(comm, req.user.id, adminOk)) {
+      return res.status(403).json({ success: false, message: "Only community moderators or the owner can view join requests." })
+    }
+
+    res.json({
+      success: true,
+      data: comm.joinRequests || [],
+    })
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message })
+  }
+})
+
+// POST /api/communities/:id/join-requests/:targetUserId/approve - Accept join request (Moderator, Owner, or Admin only)
+router.post("/:id/join-requests/:targetUserId/approve", requireAuth, async (req, res) => {
+  try {
+    const comm = await findCommunityByParam(req.params.id)
+    if (!comm) {
+      return res.status(404).json({ success: false, message: "Community not found" })
+    }
+
+    const adminOk = await isVerifiedAdmin(req)
+    if (!isCommunityModeratorOrOwner(comm, req.user.id, adminOk)) {
+      return res.status(403).json({ success: false, message: "Only community moderators or the owner can accept join requests." })
+    }
+
+    const { targetUserId } = req.params
+    comm.joinRequests = (comm.joinRequests || []).filter((r) => r.wqUserId !== targetUserId)
+    if (!comm.members.includes(targetUserId)) {
+      comm.members.push(targetUserId)
+      comm.memberCount = comm.members.length
+    }
+    await comm.save()
+
+    res.json({
+      success: true,
+      message: "Join request approved.",
+      data: { id: comm._id.toString(), memberCount: comm.memberCount, pendingJoinRequestsCount: comm.joinRequests.length },
+    })
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message })
+  }
+})
+
+// POST /api/communities/:id/join-requests/:targetUserId/reject - Reject join request (Moderator, Owner, or Admin only)
+router.post("/:id/join-requests/:targetUserId/reject", requireAuth, async (req, res) => {
+  try {
+    const comm = await findCommunityByParam(req.params.id)
+    if (!comm) {
+      return res.status(404).json({ success: false, message: "Community not found" })
+    }
+
+    const adminOk = await isVerifiedAdmin(req)
+    if (!isCommunityModeratorOrOwner(comm, req.user.id, adminOk)) {
+      return res.status(403).json({ success: false, message: "Only community moderators or the owner can reject join requests." })
+    }
+
+    const { targetUserId } = req.params
+    comm.joinRequests = (comm.joinRequests || []).filter((r) => r.wqUserId !== targetUserId)
+    await comm.save()
+
+    res.json({
+      success: true,
+      message: "Join request rejected.",
+      data: { id: comm._id.toString(), pendingJoinRequestsCount: comm.joinRequests.length },
+    })
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message })
+  }
+})
+
+// POST /api/communities/:id/moderators - Add moderator (Owner or Verified Admin ONLY, max 4)
+router.post("/:id/moderators", requireAuth, async (req, res) => {
+  try {
+    const comm = await findCommunityByParam(req.params.id)
+    if (!comm) {
+      return res.status(404).json({ success: false, message: "Community not found" })
+    }
+
+    const adminOk = await isVerifiedAdmin(req)
+    if (comm.createdByWqUserId !== req.user.id && !adminOk) {
+      return res.status(403).json({ success: false, message: "Only the community owner or admin can assign moderators." })
+    }
+
+    const { targetWqUserId } = req.body
+    if (!targetWqUserId) {
+      return res.status(400).json({ success: false, message: "targetWqUserId is required." })
+    }
+
+    if (targetWqUserId === comm.createdByWqUserId) {
+      return res.status(400).json({ success: false, message: "The community owner already has full permissions." })
+    }
+
+    comm.moderatorWqUserIds = comm.moderatorWqUserIds || []
+    if (comm.moderatorWqUserIds.includes(targetWqUserId)) {
+      return res.json({
+        success: true,
+        message: "User is already a moderator.",
+        data: { moderatorWqUserIds: comm.moderatorWqUserIds },
+      })
+    }
+
+    if (comm.moderatorWqUserIds.length >= 4) {
+      return res.status(400).json({ success: false, message: "A community can have at most 4 moderators." })
+    }
+
+    comm.moderatorWqUserIds.push(targetWqUserId)
+    if (!comm.members.includes(targetWqUserId)) {
+      comm.members.push(targetWqUserId)
+      comm.memberCount = comm.members.length
+    }
+    await comm.save()
+
+    res.json({
+      success: true,
+      message: "Moderator added.",
+      data: { moderatorWqUserIds: comm.moderatorWqUserIds, memberCount: comm.memberCount },
+    })
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message })
+  }
+})
+
+// DELETE /api/communities/:id/moderators/:targetUserId - Remove moderator (Owner or Verified Admin ONLY)
+router.delete("/:id/moderators/:targetUserId", requireAuth, async (req, res) => {
+  try {
+    const comm = await findCommunityByParam(req.params.id)
+    if (!comm) {
+      return res.status(404).json({ success: false, message: "Community not found" })
+    }
+
+    const adminOk = await isVerifiedAdmin(req)
+    if (comm.createdByWqUserId !== req.user.id && !adminOk) {
+      return res.status(403).json({ success: false, message: "Only the community owner or admin can remove moderators." })
+    }
+
+    const { targetUserId } = req.params
+    comm.moderatorWqUserIds = (comm.moderatorWqUserIds || []).filter((id) => id !== targetUserId)
+    await comm.save()
+
+    res.json({
+      success: true,
+      message: "Moderator removed.",
+      data: { moderatorWqUserIds: comm.moderatorWqUserIds },
     })
   } catch (err) {
     res.status(500).json({ success: false, message: err.message })

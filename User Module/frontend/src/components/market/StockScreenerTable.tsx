@@ -22,6 +22,7 @@ export interface StockTableItem {
   sector: string
   exchangeTier: string
   logoColor: string
+  logoUrl?: string
   valuation: string
   valuationNum: number
   price: number
@@ -153,7 +154,7 @@ export function StockScreenerTable({
     } else if (selectedCategory === "ACTIVE") {
       result = [...result].sort((a, b) => b.volume - a.volume).slice(0, 50)
     } else if (selectedCategory === "WATCHLIST") {
-      result = result.filter((s) => watchlist.includes(s.ticker))
+      result = result.filter((s) => watchlist.includes((s.ticker || "").toUpperCase().trim()))
     }
 
     // Sector filter
@@ -350,7 +351,7 @@ export function StockScreenerTable({
                 </tr>
               ) : (
                 filteredItems.map((item) => {
-                  const isWatched = watchlist.includes(item.ticker)
+                  const isWatched = watchlist.includes((item.ticker || "").toUpperCase().trim())
                   const daySpan = item.dayHigh - item.dayLow || 1
                   const dayPos = Math.min(100, Math.max(0, ((item.price - item.dayLow) / daySpan) * 100))
                   const span52 = item.high52w - item.low52w || 1

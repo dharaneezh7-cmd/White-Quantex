@@ -39,10 +39,10 @@ export default function MessagesPage() {
 
   // Active Identifiers
   const routeConvId = params.conversationId
-  const userParam = searchParams.get("user")
+  const userParam = searchParams.get("userId") || searchParams.get("user")
   const usernameParam = searchParams.get("username")
   const nameParam = searchParams.get("name")
-  const convParam = searchParams.get("conv")
+  const convParam = searchParams.get("conversationId") || searchParams.get("conv")
 
   // State
   const [conversations, setConversations] = useState<ConversationItem[]>([])
@@ -68,6 +68,10 @@ export default function MessagesPage() {
     return "all"
   })
   const [inputText, setInputText] = useState("")
+  const [pendingAttachments, setPendingAttachments] = useState<
+    Array<{ url: string; name: string; size: number; mimeType: string; isImage: boolean }>
+  >([])
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Real-Time Typing & Presence
   const [partnerTyping, setPartnerTyping] = useState<string | null>(null)
@@ -166,6 +170,10 @@ export default function MessagesPage() {
 
   // ── 1. Load Conversations ──────────────────────────────────────────────────
   const refreshConversations = useCallback(async () => {
+    if (!authUser?.id) {
+      setLoadingConversations(false)
+      return []
+    }
     try {
       const list = await chatService.getConversations()
       setConversations(list)
@@ -176,7 +184,7 @@ export default function MessagesPage() {
     } finally {
       setLoadingConversations(false)
     }
-  }, [])
+  }, [authUser?.id])
 
   // ── 2. Select Conversation Without Page Reload ─────────────────────────────
   const handleSelectConversation = useCallback((convId: string) => {
@@ -188,6 +196,8 @@ export default function MessagesPage() {
 
   // ── 3. Resolve Canonical Conversation from Route or Query ─────────────────
   useEffect(() => {
+    if (!authUser?.id) return
+
     // Priority A: Route parameter /messages/:conversationId
     if (routeConvId) {
       if (routeConvId !== activeConversationId) {
@@ -200,62 +210,61 @@ export default function MessagesPage() {
     if (convParam) {
       setActiveConversationId(convParam)
       navigate(`/messages/${encodeURIComponent(convParam)}`, { replace: true, preventScrollReset: true })
-      return
     }
+  }, [authUser?.id, routeConvId, convParam, activeConversationId, navigate])
 
-    // Priority C: Target User parameter /messages?user=:userId
-    if (userParam) {
-      const currentResId = ++resolutionIdRef.current
-      setResolvingUser(true)
+  // Priority C: Target User parameter /messages?user=:userId (isolated from conversations.length & activeConversationId)
+  useEffect(() => {
+    if (!authUser?.id || !userParam || routeConvId || convParam) return
 
-      const resolveUserChat = async () => {
-        try {
-          const existing = conversations.find(
-            (c) =>
-              c.partner?.wqUserId === userParam ||
-              c.partner?.id === userParam ||
-              (usernameParam && c.partner?.username?.toLowerCase() === usernameParam.toLowerCase()) ||
-              (userParam && c.partner?.username?.toLowerCase() === userParam.toLowerCase())
-          )
+    const currentResId = ++resolutionIdRef.current
+    setResolvingUser(true)
 
-          if (existing) {
-            if (resolutionIdRef.current === currentResId) {
-              setActiveConversationId(existing.conversationId)
-              navigate(`/messages/${encodeURIComponent(existing.conversationId)}`, { replace: true, preventScrollReset: true })
-            }
-          } else {
-            const init = await chatService.startConversation(userParam, usernameParam || undefined, nameParam || undefined)
-            if (resolutionIdRef.current === currentResId && init?.conversationId) {
-              setActiveConversationId(init.conversationId)
-              await refreshConversations()
-              navigate(`/messages/${encodeURIComponent(init.conversationId)}`, { replace: true, preventScrollReset: true })
-            }
-          }
-        } catch (err) {
-          console.error("[Messages] User resolution error:", err)
-        } finally {
-          if (resolutionIdRef.current === currentResId) {
-            setResolvingUser(false)
-          }
+    const resolveUserChat = async () => {
+      try {
+        const init = await chatService.startConversation(
+          userParam,
+          usernameParam || undefined,
+          nameParam || undefined
+        )
+        if (resolutionIdRef.current === currentResId && init?.conversationId) {
+          setActiveConversationId(init.conversationId)
+          navigate(`/messages/${encodeURIComponent(init.conversationId)}`, {
+            replace: true,
+            preventScrollReset: true,
+          })
+          refreshConversations()
+        }
+      } catch (err) {
+        console.error("[Messages] User resolution error:", err)
+      } finally {
+        if (resolutionIdRef.current === currentResId) {
+          setResolvingUser(false)
         }
       }
-
-      resolveUserChat()
-      return
     }
 
-    // Priority D: Default to first conversation on desktop without resetting scroll
+    resolveUserChat()
+  }, [authUser?.id, userParam, usernameParam, nameParam, routeConvId, convParam, navigate, refreshConversations])
+
+  // Priority D: Default to first conversation on desktop when no target is specified
+  useEffect(() => {
+    if (!authUser?.id || routeConvId || userParam || convParam) return
     if (!activeConversationId && conversations.length > 0 && typeof window !== "undefined" && window.innerWidth >= 768) {
       const first = conversations[0].conversationId
       setActiveConversationId(first)
       navigate(`/messages/${encodeURIComponent(first)}`, { replace: true, preventScrollReset: true })
     }
-  }, [routeConvId, userParam, usernameParam, nameParam, convParam, conversations.length, activeConversationId, navigate, refreshConversations])
+  }, [authUser?.id, routeConvId, userParam, convParam, activeConversationId, conversations, navigate])
 
   // Initial fetch of conversations on mount
   useEffect(() => {
-    refreshConversations()
-  }, [refreshConversations])
+    if (authUser?.id) {
+      refreshConversations()
+    } else {
+      setLoadingConversations(false)
+    }
+  }, [authUser?.id, refreshConversations])
 
   // ── 4. Fetch Message Thread (With Race Condition Stale Response Protection) ─
   const fetchThread = useCallback(async (convId: string, showLoader = false) => {
@@ -319,9 +328,14 @@ export default function MessagesPage() {
 
   // ── 5. Socket.IO Real-Time Synchronization ─────────────────────────────────
   useEffect(() => {
-    const socket = getSocket(authUser?.id, authUser?.username)
+    if (!authUser?.id) return
+    const socket = getSocket(authUser.id, authUser.username)
 
     const joinCurrentRooms = (convId: string | null) => {
+      if (authUser?.id) {
+        socket.emit("join_user", authUser.id)
+        socket.emit("user:join", { wqUserId: authUser.id })
+      }
       if (convId) {
         socket.emit("join_conversation", convId)
         socket.emit("conversation:join", { conversationId: convId })
@@ -381,6 +395,11 @@ export default function MessagesPage() {
         // Auto-emit read receipt if viewing active thread
         if (!isMe && currentActiveId) {
           emitMessageRead(currentActiveId, [msg.id])
+          socket.emit("mark_read", {
+            conversationId: currentActiveId,
+            readerWqUserId: currentUserId,
+            messageIds: [msg.id],
+          })
           chatService.markAsRead(currentActiveId, [msg.id]).catch(() => {})
         }
 
@@ -599,6 +618,11 @@ export default function MessagesPage() {
       }
     }
 
+    const handleTypingEvent = (d: any) => handleUserTyping({ ...d, isTyping: d.isTyping ?? true })
+    const handleTypingStopEvent = (d: any) => handleUserTyping({ ...d, isTyping: false })
+    const handlePresenceOnlineEvent = (d: any) => handlePresenceChange({ ...d, isOnline: true })
+    const handlePresenceOfflineEvent = (d: any) => handlePresenceChange({ ...d, isOnline: false })
+
     // Register listeners
     socket.on("connect", handleConnect)
     socket.on("message:new", handleNewMessage)
@@ -609,18 +633,24 @@ export default function MessagesPage() {
     socket.on("message_delivered", handleMessageDelivered)
     socket.on("message:read", handleMessagesRead)
     socket.on("messages_read", handleMessagesRead)
+    socket.on("read_receipt", handleMessagesRead)
     socket.on("typing:start", handleUserTyping)
-    socket.on("typing:stop", (d) => handleUserTyping({ ...d, isTyping: false }))
+    socket.on("typing", handleTypingEvent)
+    socket.on("typing:stop", handleTypingStopEvent)
+    socket.on("stop_typing", handleTypingStopEvent)
     socket.on("user_typing", handleUserTyping)
     socket.on("message_reactions_update", handleReactionUpdate)
     socket.on("reaction:updated", handleReactionUpdate)
+    socket.on("message_reaction", handleReactionUpdate)
     socket.on("message_edited", handleMessageEdited)
     socket.on("message:edited", handleMessageEdited)
+    socket.on("message_updated", handleMessageEdited)
     socket.on("message_deleted", handleMessageDeleted)
     socket.on("message:deleted", handleMessageDeleted)
-    socket.on("presence:online", (d) => handlePresenceChange({ ...d, isOnline: true }))
-    socket.on("presence:offline", (d) => handlePresenceChange({ ...d, isOnline: false }))
+    socket.on("presence:online", handlePresenceOnlineEvent)
+    socket.on("presence:offline", handlePresenceOfflineEvent)
     socket.on("presence_change", handlePresenceChange)
+    socket.on("presence", handlePresenceChange)
     socket.on("reconnect", handleReconnect)
 
     return () => {
@@ -637,18 +667,24 @@ export default function MessagesPage() {
       socket.off("message_delivered", handleMessageDelivered)
       socket.off("message:read", handleMessagesRead)
       socket.off("messages_read", handleMessagesRead)
+      socket.off("read_receipt", handleMessagesRead)
       socket.off("typing:start", handleUserTyping)
-      socket.off("typing:stop")
+      socket.off("typing", handleTypingEvent)
+      socket.off("typing:stop", handleTypingStopEvent)
+      socket.off("stop_typing", handleTypingStopEvent)
       socket.off("user_typing", handleUserTyping)
       socket.off("message_reactions_update", handleReactionUpdate)
       socket.off("reaction:updated", handleReactionUpdate)
+      socket.off("message_reaction", handleReactionUpdate)
       socket.off("message_edited", handleMessageEdited)
       socket.off("message:edited", handleMessageEdited)
+      socket.off("message_updated", handleMessageEdited)
       socket.off("message_deleted", handleMessageDeleted)
       socket.off("message:deleted", handleMessageDeleted)
-      socket.off("presence:online")
-      socket.off("presence:offline")
+      socket.off("presence:online", handlePresenceOnlineEvent)
+      socket.off("presence:offline", handlePresenceOfflineEvent)
       socket.off("presence_change", handlePresenceChange)
+      socket.off("presence", handlePresenceChange)
       socket.off("reconnect", handleReconnect)
     }
   }, [activeConversationId, authUser?.id, authUser?.username, fetchThread, refreshConversations, scrollToBottom])
@@ -659,25 +695,89 @@ export default function MessagesPage() {
     setInputText(val)
 
     if (activeConversationId) {
+      const socket = getSocket(authUser?.id, authUser?.username)
       emitTypingStart(activeConversationId)
+      socket.emit("typing", {
+        conversationId: activeConversationId,
+        wqUserId: authUser?.id,
+        username: authUser?.username,
+      })
 
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current)
       typingTimeoutRef.current = setTimeout(() => {
         emitTypingStop(activeConversationId)
+        socket.emit("stop_typing", {
+          conversationId: activeConversationId,
+          wqUserId: authUser?.id,
+        })
       }, 1500)
     }
   }
 
-  const handleSendMessage = async (customContent?: string, contentType: "TEXT" | "CODE" | "DOCUMENT" = "TEXT") => {
+  const handleAttachmentSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ""
+    if (files.length === 0) return
+
+    const MAX_BYTES = 3 * 1024 * 1024
+    const results: Array<{ url: string; name: string; size: number; mimeType: string; isImage: boolean }> = []
+    for (const file of files) {
+      if (file.size > MAX_BYTES) {
+        alert(`File "${file.name}" exceeds the 3 MB attachment limit.`)
+        continue
+      }
+      const dataUrl = await new Promise<string>((resolve) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "")
+        reader.onerror = () => resolve("")
+        reader.readAsDataURL(file)
+      })
+      if (dataUrl) {
+        results.push({
+          url: dataUrl,
+          name: file.name,
+          size: file.size,
+          mimeType: file.type || "application/octet-stream",
+          isImage: file.type.startsWith("image/"),
+        })
+      }
+    }
+    if (results.length > 0) {
+      setPendingAttachments((prev) => [...prev, ...results])
+    }
+  }
+
+  const removePendingAttachment = (index: number) => {
+    setPendingAttachments((prev) => prev.filter((_, idx) => idx !== index))
+  }
+
+  const handleSendMessage = async (customContent?: string, contentType: "TEXT" | "CODE" | "DOCUMENT" | "IMAGE" = "TEXT") => {
     const textToSend = customContent || inputText
-    if (!textToSend.trim() || !activeConversationId) return
+    const attachmentsToSend = customContent ? [] : pendingAttachments
+    if ((!textToSend.trim() && attachmentsToSend.length === 0) || !activeConversationId) return
 
     setSendingMessage(true)
-    const optimisticText = textToSend.trim()
-    if (!customContent) setInputText("")
+    const optimisticText =
+      textToSend.trim() ||
+      (attachmentsToSend.length > 0 ? `[Attachment: ${attachmentsToSend.map((a) => a.name).join(", ")}]` : "")
+    const effectiveContentType: "TEXT" | "CODE" | "DOCUMENT" | "IMAGE" =
+      attachmentsToSend.length > 0 && contentType === "TEXT"
+        ? attachmentsToSend.some((a) => a.isImage)
+          ? "IMAGE"
+          : "DOCUMENT"
+        : contentType
+
+    if (!customContent) {
+      setInputText("")
+      setPendingAttachments([])
+    }
 
     // Stop typing indicator immediately
     emitTypingStop(activeConversationId)
+    getSocket(authUser?.id, authUser?.username).emit("stop_typing", {
+      conversationId: activeConversationId,
+      wqUserId: authUser?.id,
+    })
     const idempotencyKey = `idemp_${Date.now()}_${Math.random().toString(36).slice(2)}`
 
     try {
@@ -686,7 +786,14 @@ export default function MessagesPage() {
         conversationId: activeConversationId,
         recipientWqUserId: partnerId,
         content: optimisticText,
-        contentType,
+        contentType: effectiveContentType,
+        attachments: attachmentsToSend.map(({ url, name, size, mimeType }) => ({
+          url,
+          name,
+          size,
+          mimeType,
+        })),
+        metadata: attachmentsToSend.length > 0 ? { attachments: attachmentsToSend } : undefined,
         idempotencyKey,
       })
 
@@ -958,7 +1065,7 @@ export default function MessagesPage() {
 
   return (
     <ProtectedRoute>
-      <div className="w-full flex flex-col h-[calc(100vh-4rem)] max-w-7xl mx-auto px-2 sm:px-4 py-2 sm:py-4">
+      <div className="w-full flex flex-col h-[calc(100vh-4rem)] overflow-hidden max-w-7xl mx-auto px-2 sm:px-4 py-2 sm:py-4">
         {/* Top Status Bar */}
         <div className="w-full mb-2 sm:mb-3 flex items-center justify-between px-1 shrink-0">
           <div className="flex items-center gap-2">
@@ -1330,7 +1437,7 @@ export default function MessagesPage() {
                   ref={chatScrollContainerRef}
                   data-testid="chat-messages-container"
                   onScroll={handleChatScroll}
-                  className="flex-1 overflow-y-auto [scrollbar-gutter:stable] p-4 space-y-4 bg-slate-50/20 dark:bg-[#0a0c0e]"
+                  className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] p-4 space-y-4 bg-slate-50/20 dark:bg-[#0a0c0e]"
                 >
                   {loadingThread && !threadData ? (
                     <div className="flex items-center justify-center h-full">
@@ -1405,9 +1512,49 @@ export default function MessagesPage() {
                                       <p className="mt-1 opacity-90">{m.crypto.ciphertext}</p>
                                     </div>
                                   ) : (
-                                    <p className={cn("whitespace-pre-wrap break-words", m.isDeleted && "italic text-slate-400 dark:text-slate-500")}>
-                                      {m.content}
-                                    </p>
+                                    <>
+                                      {Array.isArray(m.metadata?.attachments) && m.metadata.attachments.length > 0 && (
+                                        <div className="space-y-2 mb-1.5">
+                                          {m.metadata.attachments.map((att: any, idx: number) =>
+                                            att.mimeType?.startsWith("image/") || att.isImage ? (
+                                              <a
+                                                key={idx}
+                                                href={att.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="block overflow-hidden rounded-lg border border-black/10 dark:border-white/10"
+                                              >
+                                                <img
+                                                  src={att.url}
+                                                  alt={att.name || "attachment"}
+                                                  className="max-h-56 w-auto object-cover rounded-lg"
+                                                />
+                                              </a>
+                                            ) : (
+                                              <a
+                                                key={idx}
+                                                href={att.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                download={att.name}
+                                                className={cn(
+                                                  "flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs border transition-colors",
+                                                  isMe
+                                                    ? "bg-emerald-700/40 border-emerald-400/30 text-white hover:bg-emerald-700/60"
+                                                    : "bg-slate-100 dark:bg-zinc-800 border-slate-200 dark:border-zinc-700 text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-zinc-700"
+                                                )}
+                                              >
+                                                <FileText className="h-4 w-4 shrink-0" />
+                                                <span className="truncate max-w-[180px] font-medium">{att.name || "Attachment"}</span>
+                                              </a>
+                                            )
+                                          )}
+                                        </div>
+                                      )}
+                                      <p className={cn("whitespace-pre-wrap break-words", m.isDeleted && "italic text-slate-400 dark:text-slate-500")}>
+                                        {m.content}
+                                      </p>
+                                    </>
                                   )}
 
                                   {/* Bottom Metadata: Timestamp, Edited flag, WhatsApp ticks */}
@@ -1574,6 +1721,31 @@ export default function MessagesPage() {
 
                 {/* ── Bottom Input Dispatch Bar ── */}
                 <div className="p-3 sm:p-4 border-t border-slate-200 dark:border-zinc-800/80 bg-white dark:bg-[#0c0e10] shrink-0">
+                  {pendingAttachments.length > 0 && (
+                    <div className="flex flex-wrap gap-2 mb-2.5">
+                      {pendingAttachments.map((att, idx) => (
+                        <div
+                          key={idx}
+                          className="relative group flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-xs"
+                        >
+                          {att.isImage ? (
+                            <img src={att.url} alt={att.name} className="h-8 w-8 rounded object-cover" />
+                          ) : (
+                            <FileText className="h-4 w-4 text-emerald-500 shrink-0" />
+                          )}
+                          <span className="max-w-[140px] truncate text-slate-700 dark:text-slate-200">{att.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => removePendingAttachment(idx)}
+                            className="text-slate-400 hover:text-rose-500 cursor-pointer"
+                            aria-label={`Remove ${att.name}`}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <form
                     onSubmit={(e) => {
                       e.preventDefault()
@@ -1581,6 +1753,24 @@ export default function MessagesPage() {
                     }}
                     className="flex items-center gap-2"
                   >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      onChange={handleAttachmentSelect}
+                      className="hidden"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={sendingMessage}
+                      className="h-10 w-10 rounded-xl text-slate-500 hover:text-emerald-600 hover:bg-slate-100 dark:hover:bg-zinc-900 shrink-0 cursor-pointer"
+                      title="Attach media or file"
+                    >
+                      <Paperclip className="h-4 w-4" />
+                    </Button>
                     <Input
                       value={inputText}
                       onChange={handleInputChange}
@@ -1591,7 +1781,7 @@ export default function MessagesPage() {
 
                     <Button
                       type="submit"
-                      disabled={!inputText.trim() || sendingMessage}
+                      disabled={(!inputText.trim() && pendingAttachments.length === 0) || sendingMessage}
                       className="h-10 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold gap-1.5 cursor-pointer shadow-sm shadow-emerald-500/20 shrink-0"
                     >
                       {sendingMessage ? (

@@ -1,20 +1,13 @@
 import { Router } from "express"
 import { Notification } from "../models/Notification.mjs"
+import { requireAuth } from "../middleware/auth.mjs"
 
 const router = Router()
 
 // GET /api/notifications - List notifications
-router.get("/", async (req, res) => {
+router.get("/", requireAuth, async (req, res) => {
   try {
-    const wqUserId = req.headers["x-wq-user-id"] || req.user?.id
-    if (!wqUserId) {
-      return res.json({
-        success: true,
-        message: "No user authenticated",
-        data: [],
-        timestamp: new Date().toISOString(),
-      })
-    }
+    const wqUserId = req.user.id
     const filterType = req.query.filter || "all"
 
     const query = {
@@ -53,28 +46,34 @@ router.get("/", async (req, res) => {
       timestamp: new Date().toISOString(),
     })
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message })
+    res.status(500).json({ success: false, message: "Failed to retrieve notifications" })
   }
 })
 
-// PATCH /api/notifications/:id/read - Mark read
-router.patch("/:id/read", async (req, res) => {
+// PATCH /api/notifications/:id/read - Mark read (ownership-scoped)
+router.patch("/:id/read", requireAuth, async (req, res) => {
   try {
-    await Notification.findByIdAndUpdate(req.params.id, { isRead: true })
+    const updated = await Notification.findOneAndUpdate(
+      { _id: req.params.id, wqUserId: req.user.id },
+      { isRead: true },
+      { new: true }
+    )
+    if (!updated) {
+      return res.status(404).json({ success: false, message: "Notification not found" })
+    }
     res.json({ success: true, message: "Notification marked as read" })
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message })
+    res.status(500).json({ success: false, message: "Failed to update notification" })
   }
 })
 
-// POST /api/notifications/read-all - Mark all read
-router.post("/read-all", async (req, res) => {
+// POST /api/notifications/read-all - Mark all read for the authenticated user
+router.post("/read-all", requireAuth, async (req, res) => {
   try {
-    const wqUserId = req.headers["x-wq-user-id"] || "wq-uuid-demo-author"
-    await Notification.updateMany({ wqUserId }, { isRead: true })
+    await Notification.updateMany({ wqUserId: req.user.id }, { isRead: true })
     res.json({ success: true, message: "All notifications marked as read" })
   } catch (err) {
-    res.status(500).json({ success: false, message: err.message })
+    res.status(500).json({ success: false, message: "Failed to update notifications" })
   }
 })
 

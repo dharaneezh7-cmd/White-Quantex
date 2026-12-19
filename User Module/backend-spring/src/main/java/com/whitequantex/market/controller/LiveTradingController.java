@@ -7,6 +7,7 @@ import com.whitequantex.market.repository.LiveStockHoldingRepository;
 import com.whitequantex.market.repository.LiveTradeOrderRepository;
 import com.whitequantex.market.repository.LiveTradingWalletRepository;
 import com.whitequantex.market.service.LiveStockMarketService;
+import com.whitequantex.users.service.UserRoleSyncService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -28,6 +29,7 @@ public class LiveTradingController {
     private final LiveStockHoldingRepository holdingRepository;
     private final LiveTradeOrderRepository orderRepository;
     private final LiveStockMarketService stockService;
+    private final UserRoleSyncService userRoleSyncService;
 
     private String resolveUserId(String headerUserId, String queryUserId) {
         if (headerUserId != null && !headerUserId.trim().isEmpty()) return headerUserId.trim();
@@ -192,10 +194,16 @@ public class LiveTradingController {
                 .status("FILLED")
                 .build());
 
+        String updatedRole = "INVESTOR";
+        try {
+            updatedRole = userRoleSyncService.syncUserInvestorRole(UUID.fromString(userId));
+        } catch (Exception ignored) {}
+
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("wallet", wallet);
         data.put("holding", holding);
         data.put("order", order);
+        data.put("primaryRole", updatedRole);
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
                 "success", true,
                 "message", String.format("Bought %d shares of %s at ₹%.2f", quantity, canonicalSymbol, livePrice.doubleValue()),
@@ -283,10 +291,16 @@ public class LiveTradingController {
                 .status("FILLED")
                 .build());
 
+        String updatedRole = "USER";
+        try {
+            updatedRole = userRoleSyncService.syncUserInvestorRole(UUID.fromString(userId));
+        } catch (Exception ignored) {}
+
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("wallet", wallet);
         data.put("holding", remainingHolding);
         data.put("order", order);
+        data.put("primaryRole", updatedRole);
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
                 "success", true,
                 "message", String.format("Sold %d shares of %s at ₹%.2f", quantity, canonicalSymbol, livePrice.doubleValue()),

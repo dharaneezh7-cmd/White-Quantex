@@ -11,6 +11,59 @@ import { escapeRegex } from "../utils/security.mjs"
 const router = Router()
 router.use(authMiddleware)
 
+let lastDirectorySyncAt = 0
+async function syncDirectoryMembersFromSpring(force = false) {
+  const now = Date.now()
+  if (!force && now - lastDirectorySyncAt < 10000) return
+  lastDirectorySyncAt = now
+  try {
+    const springBase = process.env.SPRING_API_URL || "http://127.0.0.1:8080/api"
+    const res = await fetch(`${springBase}/auth/directory`, {
+      signal: AbortSignal.timeout(2500),
+    })
+    if (!res.ok) return
+    const json = await res.json()
+    const list = Array.isArray(json?.data) ? json.data : []
+    for (const u of list) {
+      if (!u?.id) continue
+      const normalizedRole = ["USER", "FOUNDER", "INVESTOR", "CORPORATE"].includes(String(u.role || "").toUpperCase())
+        ? String(u.role).toUpperCase()
+        : "USER"
+      const normalizedSpecs = Array.isArray(u.specializations)
+        ? u.specializations
+        : typeof u.specializations === "string"
+        ? u.specializations.split(",").map((s) => s.trim()).filter(Boolean)
+        : []
+      await Member.updateOne(
+        { wqUserId: u.id },
+        {
+          $setOnInsert: {
+            wqUserId: u.id,
+            username: u.username || `user_${u.id.slice(0, 8)}`,
+            followersCount: 0,
+            followingCount: 0,
+          },
+          $set: {
+            name: u.name || u.username || "White Quantex Member",
+            headline: u.headline || "",
+            bio: u.bio || "",
+            specializations: normalizedSpecs,
+            location: u.location || "",
+            avatarUrl: u.avatarUrl || "",
+            role: normalizedRole,
+            verificationLevel: u.verificationLevel || "NONE",
+            trustScore: typeof u.trustScore === "number" ? u.trustScore : 50,
+            isActive: true,
+          },
+        },
+        { upsert: true }
+      )
+    }
+  } catch {
+    // Graceful fallback to existing MongoDB members if Spring is unavailable
+  }
+}
+
 function sanitizeHeadline(str = "") {
   if (!str) return "Verified Ecosystem Participant"
   return str
@@ -57,6 +110,7 @@ router.post("/company-profile", async (req, res) => {
 // GET /api/members - List ecosystem members (Founders & Investors)
 router.get("/", async (req, res) => {
   try {
+    await syncDirectoryMembersFromSpring()
     const { role, query } = req.query
     const filter = { isActive: true }
 
@@ -84,9 +138,10 @@ router.get("/", async (req, res) => {
       id: m.wqUserId || m._id.toString(),
       name: m.name,
       username: m.username,
-      headline: m.headline,
+      headline: m.headline || "",
       bio: m.bio || "",
-      location: m.location,
+      specializations: m.specializations || [],
+      location: m.location || "",
       avatar: m.avatarUrl || "",
       avatarUrl: m.avatarUrl || "",
       followersCount: m.followersCount || 0,
@@ -95,6 +150,7 @@ router.get("/", async (req, res) => {
       verificationLevel: m.verificationLevel || "GOLD",
       trustScore: m.trustScore || 90,
       portfolioOrVenture: m.portfolioOrVenture || "",
+      createdAt: m.createdAt || null,
     }))
 
     res.json({
@@ -128,6 +184,22 @@ router.get("/:id", async (req, res) => {
       ],
       isActive: true,
     }).lean()
+
+    // 1b. Sync from Spring directory if member not yet in MongoDB
+    if (!member) {
+      await syncDirectoryMembersFromSpring(true)
+      member = await Member.findOne({
+        $or: [
+          { wqUserId: rawTarget },
+          { username: rawTarget },
+          { username: rawTarget.toLowerCase() },
+          { name: rawTarget },
+          ...(safeTarget ? [{ name: new RegExp(`^${safeTarget}$`, "i") }] : []),
+          ...(mongoose.Types.ObjectId.isValid(rawTarget) ? [{ _id: rawTarget }] : []),
+        ],
+        isActive: true,
+      }).lean()
+    }
 
     // 2. Slug / Company / Venture match across all active members
     if (!member) {
@@ -181,9 +253,10 @@ router.get("/:id", async (req, res) => {
             wqUserId: authorPost.wqAuthorId || rawTarget,
             name: authorPost.authorName || rawTarget,
             username: authorPost.authorUsername || targetSlug || "member",
-            headline: authorPost.authorHeadline || "Verified Ecosystem Participant",
-            bio: `${authorPost.authorName || rawTarget} is a verified entity in the White Quantex ecosystem.`,
-            location: "San Francisco, CA",
+            headline: authorPost.authorHeadline || "",
+            bio: "",
+            specializations: [],
+            location: "",
             avatarUrl: authorPost.authorAvatarUrl || "",
             role: authorPost.authorRole || "MEMBER",
             verificationLevel: authorPost.authorVerificationLevel || "GOLD",
@@ -224,12 +297,23 @@ router.get("/:id", async (req, res) => {
       ],
     }).lean()
 
-    // 4. Posts by this user
+    // 4. Public-feed posts by this user (exclude community-scoped posts)
     const userPosts = await Post.find({
-      $or: [
-        { wqAuthorId: memberKey },
-        { authorUsername: member.username },
-        { authorName: member.name },
+      $and: [
+        {
+          $or: [
+            { wqAuthorId: memberKey },
+            { authorUsername: member.username },
+            { authorName: member.name },
+          ],
+        },
+        {
+          $or: [
+            { communityId: { $exists: false } },
+            { communityId: null },
+            { communityId: "" },
+          ],
+        },
       ],
     })
       .sort({ createdAt: -1 })
@@ -253,9 +337,11 @@ router.get("/:id", async (req, res) => {
         wqUserId: memberKey,
         name: member.name,
         username: member.username,
-        headline: sanitizeHeadline(member.headline),
+        headline: member.headline ? sanitizeHeadline(member.headline) : "",
         bio: member.bio || "",
-        location: member.location || "San Francisco, CA",
+        specializations: member.specializations || [],
+        location: member.location || "",
+        createdAt: member.createdAt || null,
         avatar: member.avatarUrl || "",
         avatarUrl: member.avatarUrl || "",
         socialLinks: member.socialLinks || {},
@@ -355,9 +441,19 @@ router.put("/profile", async (req, res) => {
           wqUserId: targetUserId,
           name: resolvedName,
           username: targetUsername,
-          headline: headline || "Verified Ecosystem Participant",
+          headline: headline || "",
           bio: bio || "",
-          location: location || "San Francisco, CA",
+          ...(req.body.specializations !== undefined
+            ? {
+                specializations: Array.isArray(req.body.specializations)
+                  ? req.body.specializations
+                  : String(req.body.specializations || "")
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+              }
+            : {}),
+          location: location || "",
           role: role ? role.toUpperCase() : "FOUNDER",
           avatarUrl: avatarUrl || "",
           socialLinks: {
@@ -457,9 +553,19 @@ router.put("/:id", async (req, res) => {
         $set: {
           name: resolvedName,
           username: targetUsername,
-          headline: headline || "Verified Ecosystem Participant",
+          headline: headline || "",
           bio: bio || "",
-          location: location || "San Francisco, CA",
+          ...(req.body.specializations !== undefined
+            ? {
+                specializations: Array.isArray(req.body.specializations)
+                  ? req.body.specializations
+                  : String(req.body.specializations || "")
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+              }
+            : {}),
+          location: location || "",
           role: role ? role.toUpperCase() : "FOUNDER",
           avatarUrl: avatarUrl || "",
           socialLinks: {

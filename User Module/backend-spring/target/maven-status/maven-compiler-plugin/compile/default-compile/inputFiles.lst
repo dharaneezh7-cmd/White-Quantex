@@ -7,15 +7,20 @@ C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\dto\UpdateProfileRequest.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\dto\UserActivityDto.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\dto\UserSessionDto.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\entity\OtpVerificationEntity.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\entity\UserSessionActivityEntity.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\entity\UserSessionEntity.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\repository\OtpVerificationRepository.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\repository\UserSessionActivityRepository.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\repository\UserSessionRepository.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\service\EmailService.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\auth\service\UserSessionService.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\business\controller\BusinessController.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\business\entity\BusinessEntity.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\business\repository\BusinessRepository.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\common\ApiResponse.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\common\config\SchedulingConfig.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\common\config\WebSocketConfig.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\common\PagedResponse.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\explore\controller\CompanyRegistrationController.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\explore\controller\ExploreController.java
@@ -108,4 +113,5 @@ C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\security\SecurityConfig.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\users\entity\UserEntity.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\users\repository\UserRepository.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\users\service\UserRoleSyncService.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\WhiteQuantexApplication.java

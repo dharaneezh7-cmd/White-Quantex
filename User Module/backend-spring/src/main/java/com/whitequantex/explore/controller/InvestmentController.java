@@ -6,6 +6,7 @@ import com.whitequantex.explore.dto.CreateOrderRequest;
 import com.whitequantex.explore.service.ExploreService;
 import com.whitequantex.users.entity.UserEntity;
 import com.whitequantex.users.repository.UserRepository;
+import com.whitequantex.users.service.UserRoleSyncService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +21,7 @@ public class InvestmentController {
 
     private final ExploreService exploreService;
     private final UserRepository userRepository;
+    private final UserRoleSyncService userRoleSyncService;
 
     private UUID resolveUserId(String header) {
         // Priority 1: Verified cryptographic principal from SecurityContext (OWASP IDOR defense)
@@ -62,6 +64,7 @@ public class InvestmentController {
         }
 
         CorporateOrderDto order = exploreService.createOrder(userId, request);
+        userRoleSyncService.syncUserInvestorRole(userId);
         return ResponseEntity.ok(ApiResponse.success(order, "Investment order placed successfully"));
     }
 }

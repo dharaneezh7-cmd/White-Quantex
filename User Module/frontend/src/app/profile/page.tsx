@@ -8,7 +8,7 @@ import { exploreService } from "@/services/explore/exploreService"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link, useNavigate, useSearchParams } from "react-router"
 import {
-  User, ShieldCheck, Bookmark, Activity, Mail, Globe, MapPin,
+  User, Camera, ShieldCheck, Bookmark, Activity, Mail, Globe, MapPin,
   Calendar, Edit3, Share2, Copy, Check, ExternalLink, Building2,
   Sparkles, Award, Lock, FileText, CheckCircle2, ShieldAlert,
   MessageSquare, Heart, TrendingUp, Briefcase, Plus, Eye, Key,
@@ -53,21 +53,108 @@ export default function UnifiedProfilePage() {
     }
   }, [dbUser])
 
+  const [avatarUploading, setAvatarUploading] = useState(false)
+  const avatarInputRef = React.useRef<HTMLInputElement>(null)
+  const [cropImageSrc, setCropImageSrc] = useState<string | null>(null)
+  const [cropZoom, setCropZoom] = useState(1)
+  const [cropOffset, setCropOffset] = useState({ x: 0, y: 0 })
+  const [isDraggingCrop, setIsDraggingCrop] = useState(false)
+  const dragStartRef = React.useRef({ x: 0, y: 0 })
+  const cropImgRef = React.useRef<HTMLImageElement>(null)
+
+  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file) return
+    const objectUrl = URL.createObjectURL(file)
+    setCropImageSrc(objectUrl)
+    setCropZoom(1)
+    setCropOffset({ x: 0, y: 0 })
+  }
+
+  const closeCropModal = () => {
+    if (cropImageSrc) URL.revokeObjectURL(cropImageSrc)
+    setCropImageSrc(null)
+  }
+
+  const handleCropAndUpload = async () => {
+    if (!cropImageSrc || !cropImgRef.current) return
+    const img = cropImgRef.current
+    const naturalW = img.naturalWidth
+    const naturalH = img.naturalHeight
+    if (!naturalW || !naturalH) return
+
+    const CROP_BOX = 240
+    const OUTPUT_SIZE = 512
+    const baseScale = Math.max(CROP_BOX / naturalW, CROP_BOX / naturalH)
+    const totalScale = baseScale * cropZoom
+
+    const canvas = document.createElement("canvas")
+    canvas.width = OUTPUT_SIZE
+    canvas.height = OUTPUT_SIZE
+    const ctx = canvas.getContext("2d")
+    if (!ctx) return
+
+    const ratio = OUTPUT_SIZE / CROP_BOX
+    const drawW = naturalW * totalScale * ratio
+    const drawH = naturalH * totalScale * ratio
+    const drawX = (OUTPUT_SIZE - drawW) / 2 + cropOffset.x * ratio
+    const drawY = (OUTPUT_SIZE - drawH) / 2 + cropOffset.y * ratio
+
+    ctx.fillStyle = "#000000"
+    ctx.fillRect(0, 0, OUTPUT_SIZE, OUTPUT_SIZE)
+    ctx.drawImage(img, drawX, drawY, drawW, drawH)
+
+    setAvatarUploading(true)
+    try {
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/jpeg", 0.92)
+      )
+      if (!blob) throw new Error("Failed to crop image")
+
+      const formData = new FormData()
+      formData.append("file", blob, `avatar-${Date.now()}.jpg`)
+      const { data: json } = await nodeApi.post("/media/upload", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      })
+      if (!json?.success || !json?.data?.proxyUrl) {
+        throw new Error(json?.message || "Failed to upload avatar")
+      }
+      const updated = await authService.updateProfile({ avatarUrl: json.data.proxyUrl })
+      updateUser(updated)
+      closeCropModal()
+    } catch (err: any) {
+      alert(err?.message || "Failed to upload profile photo.")
+    } finally {
+      setAvatarUploading(false)
+    }
+  }
+
   // Profile data with realistic fallbacks matching user's account session
-  const displayName = user?.displayName || (user?.firstName ? `${user.firstName} ${user.lastName || ""}`.trim() : "Dharaneesh Viswanathan")
-  const username = user?.username || "dharaneezh7_e703"
-  const headline = user?.headline || "Verified Ecosystem Participant"
-  const role = user?.primaryRole || "FOUNDER"
+  const displayName = user?.displayName || (user?.firstName ? `${user.firstName} ${user.lastName || ""}`.trim() : "White Quantex Member")
+  const username = user?.username || ""
+  const headline = (user?.headline || "").trim()
+  const role = user?.primaryRole || "USER"
   const kycStatus = user?.kycStatus || "APPROVED"
   const trustScore = typeof user?.trustScore === "number" ? user.trustScore : 85
   const wqUserId = user?.wqUserId || user?.id || "wq uuid canonical reference"
-  const location = user?.location || "San Francisco, CA"
-  const email = user?.email || "dharaneesh@whitequantex.com"
-  const website = user?.website || "https://whitequantex.com"
-  const twitterUrl = user?.twitterUrl || "https://x.com/whitequantex"
-  const linkedinUrl = user?.linkedinUrl || "https://linkedin.com/company/white-quantex"
-  const githubUrl = user?.githubUrl || "https://github.com/white-quantex"
-  const bio = user?.bio || `${displayName} is an active technology founder, sovereign secondary liquidity architect, and venture ecosystem participant on White Quantex. Spearheading autonomous corporate capitalization, Delaware C-Corp registry compliance, and real-time private share order-book depth.`
+  const location = (user?.location || "").trim()
+  const email = user?.email || ""
+  const website = (user?.website || "").trim()
+  const twitterUrl = (user?.twitterUrl || "").trim()
+  const linkedinUrl = (user?.linkedinUrl || "").trim()
+  const githubUrl = (user?.githubUrl || "").trim()
+  const bio = (user?.bio || "").trim()
+  const rawSpecs = (user as any)?.specializations
+  const specializationsText = Array.isArray(rawSpecs)
+    ? rawSpecs.join(", ")
+    : typeof rawSpecs === "string"
+    ? rawSpecs
+    : ""
+  const sectors = specializationsText
+    .split(",")
+    .map((s: string) => s.trim())
+    .filter(Boolean)
 
   // Local state for copy feedback & edit modal
   const [copiedLink, setCopiedLink] = useState(false)
@@ -81,6 +168,7 @@ export default function UnifiedProfilePage() {
     username: username,
     headline: headline,
     bio: bio,
+    specializations: specializationsText,
     location: location,
     website: website,
     twitterUrl: twitterUrl,
@@ -98,6 +186,7 @@ export default function UnifiedProfilePage() {
       username: username,
       headline: headline,
       bio: bio,
+      specializations: specializationsText,
       location: location,
       website: website,
       twitterUrl: twitterUrl,
@@ -113,6 +202,7 @@ export default function UnifiedProfilePage() {
       username: username,
       headline: headline,
       bio: bio,
+      specializations: specializationsText,
       location: location,
       website: website,
       twitterUrl: twitterUrl,
@@ -134,6 +224,7 @@ export default function UnifiedProfilePage() {
       username: editForm.username.trim(),
       headline: editForm.headline.trim(),
       bio: editForm.bio.trim(),
+      specializations: editForm.specializations.trim(),
       location: editForm.location.trim(),
       website: editForm.website.trim(),
       twitterUrl: editForm.twitterUrl.trim(),
@@ -227,9 +318,6 @@ export default function UnifiedProfilePage() {
   const unrealizedGain = portfolioValue - totalInvested
   const totalReturnPercent = totalInvested > 0 ? (unrealizedGain / totalInvested) * 100 : 0
 
-  // Focus sectors
-  const sectors = ["Distributed Systems", "Enterprise AI", "DeepTech", "Delaware Secondary", "Secondary Liquidity Rails"]
-
   return (
     <ProtectedRoute>
       <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
@@ -240,9 +328,31 @@ export default function UnifiedProfilePage() {
           {/* Top header row with avatar, name, badges, and action buttons */}
           <div className="flex flex-col sm:flex-row items-center sm:items-start justify-between gap-6">
             <div className="flex flex-col sm:flex-row items-center sm:items-center gap-5 text-center sm:text-left">
-              {/* Teal circular avatar with initials */}
-              <div className="h-20 w-20 rounded-full bg-[#00d09c] text-black font-extrabold text-2xl flex items-center justify-center shrink-0 shadow-sm select-none">
-                {getInitials(displayName)}
+              {/* Teal circular avatar with initials or uploaded photo */}
+              <div
+                onClick={() => !avatarUploading && avatarInputRef.current?.click()}
+                title="Click to upload profile photo"
+                className="relative group h-20 w-20 rounded-full bg-[#00d09c] text-black font-extrabold text-2xl flex items-center justify-center shrink-0 shadow-sm select-none cursor-pointer overflow-hidden"
+              >
+                {user?.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={displayName}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  getInitials(displayName)
+                )}
+                <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                  <Camera className="h-5 w-5" />
+                </div>
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarUpload}
+                  className="hidden"
+                />
               </div>
 
               <div className="space-y-1">
@@ -402,7 +512,7 @@ export default function UnifiedProfilePage() {
                 Dispatches ({userPosts.length})
               </TabsTrigger>
               <TabsTrigger value="holdings" className="text-xs font-bold py-2 rounded-lg cursor-pointer">
-                Ventures & Holdings ({positions.length})
+                Holdings ({positions.length})
               </TabsTrigger>
               <TabsTrigger value="kyc" className="text-xs font-bold py-2 rounded-lg cursor-pointer">
                 Credentials
@@ -430,27 +540,35 @@ export default function UnifiedProfilePage() {
                         <Edit3 className="h-3 w-3" /> Edit Bio
                       </button>
                     </div>
-                    <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-zinc-900/50 p-4 rounded-xl border border-slate-100 dark:border-zinc-800">
-                      {bio}
-                    </p>
+                    {bio ? (
+                      <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-zinc-900/50 p-4 rounded-xl border border-slate-100 dark:border-zinc-800">
+                        {bio}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-slate-400 italic bg-slate-50 dark:bg-zinc-900/50 p-4 rounded-xl border border-dashed border-slate-200 dark:border-zinc-800">
+                        No bio added yet. Click &ldquo;Edit Bio&rdquo; to add your biography.
+                      </p>
+                    )}
                   </div>
 
                   {/* Sectors of focus */}
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      Core Technology Sectors & Specializations
-                    </h3>
-                    <div className="flex flex-wrap gap-2">
-                      {sectors.map((sec, idx) => (
-                        <span
-                          key={idx}
-                          className="px-3 py-1 rounded-lg text-xs font-semibold bg-[#00d09c]/10 text-[#00a87e] dark:text-[#00d09c] border border-[#00d09c]/20"
-                        >
-                          {sec}
-                        </span>
-                      ))}
+                  {sectors.length > 0 && (
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                        Core Technology Sectors & Specializations
+                      </h3>
+                      <div className="flex flex-wrap gap-2">
+                        {sectors.map((sec, idx) => (
+                          <span
+                            key={idx}
+                            className="px-3 py-1 rounded-lg text-xs font-semibold bg-[#00d09c]/10 text-[#00a87e] dark:text-[#00d09c] border border-[#00d09c]/20"
+                          >
+                            {sec}
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* Affiliated Primary Organization */}
                   <div className="p-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900/40 flex items-center justify-between">
@@ -626,12 +744,12 @@ export default function UnifiedProfilePage() {
               )}
             </TabsContent>
 
-            {/* TAB 3: VENTURES & HOLDINGS */}
+            {/* TAB 3: HOLDINGS */}
             <TabsContent value="holdings" className="space-y-5 pt-4 focus-visible:outline-none">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                    Ventures & Secondary Holdings
+                    Holdings
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     Real-time private equity ownership and syndicate allocations on White Quantex.
@@ -931,6 +1049,18 @@ export default function UnifiedProfilePage() {
                 />
               </div>
 
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Specializations & Focus Sectors (comma-separated)
+                </label>
+                <Input
+                  value={editForm.specializations}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, specializations: e.target.value }))}
+                  className="text-xs rounded-xl"
+                  placeholder="e.g. FinTech, Enterprise AI, Venture Capital"
+                />
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -1001,6 +1131,86 @@ export default function UnifiedProfilePage() {
                 </Button>
               </DialogFooter>
             </form>
+          </DialogContent>
+        </Dialog>
+
+        {/* Crop Profile Photo Dialog */}
+        <Dialog open={!!cropImageSrc} onOpenChange={(open) => !open && closeCropModal()}>
+          <DialogContent className="sm:max-w-md bg-white dark:bg-[#111315] border-slate-200 dark:border-zinc-800 rounded-2xl">
+            <DialogHeader>
+              <DialogTitle className="text-base font-bold text-slate-900 dark:text-white">
+                Crop Profile Photo
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
+                Drag to reposition and use the slider to zoom.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="flex flex-col items-center gap-4 py-2">
+              <div
+                className="relative h-[240px] w-[240px] rounded-full overflow-hidden border-2 border-[#00d09c] bg-black cursor-grab active:cursor-grabbing select-none touch-none"
+                onPointerDown={(e) => {
+                  setIsDraggingCrop(true)
+                  dragStartRef.current = { x: e.clientX - cropOffset.x, y: e.clientY - cropOffset.y }
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                }}
+                onPointerMove={(e) => {
+                  if (!isDraggingCrop) return
+                  setCropOffset({
+                    x: e.clientX - dragStartRef.current.x,
+                    y: e.clientY - dragStartRef.current.y,
+                  })
+                }}
+                onPointerUp={() => setIsDraggingCrop(false)}
+                onPointerCancel={() => setIsDraggingCrop(false)}
+              >
+                {cropImageSrc && (
+                  <img
+                    ref={cropImgRef}
+                    src={cropImageSrc}
+                    alt="Crop preview"
+                    draggable={false}
+                    style={{
+                      transform: `translate(${cropOffset.x}px, ${cropOffset.y}px) scale(${cropZoom})`,
+                    }}
+                    className="h-full w-full object-cover pointer-events-none select-none"
+                  />
+                )}
+              </div>
+
+              <div className="w-full max-w-[240px] flex items-center gap-3">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Zoom</span>
+                <input
+                  type="range"
+                  min={1}
+                  max={3}
+                  step={0.05}
+                  value={cropZoom}
+                  onChange={(e) => setCropZoom(Number(e.target.value))}
+                  className="w-full accent-[#00d09c] cursor-pointer"
+                />
+              </div>
+            </div>
+
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={closeCropModal}
+                disabled={avatarUploading}
+                className="text-xs rounded-xl cursor-pointer"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={handleCropAndUpload}
+                disabled={avatarUploading}
+                className="text-xs font-bold rounded-xl bg-[#00d09c] text-black hover:bg-[#00b888] cursor-pointer disabled:opacity-60"
+              >
+                {avatarUploading ? "Uploading..." : "Save & Upload"}
+              </Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
 

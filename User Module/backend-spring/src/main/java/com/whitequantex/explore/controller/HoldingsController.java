@@ -11,6 +11,7 @@ import com.whitequantex.market.dto.LiveStockQuoteDto;
 import com.whitequantex.market.entity.LiveStockHolding;
 import com.whitequantex.market.repository.LiveStockHoldingRepository;
 import com.whitequantex.market.service.LiveStockMarketService;
+import com.whitequantex.users.service.UserRoleSyncService;
 import com.whitequantex.market.service.MarketPriceService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +34,7 @@ public class HoldingsController {
     private final MarketPriceService marketPriceService;
     private final LiveStockHoldingRepository liveStockHoldingRepository;
     private final LiveStockMarketService liveStockMarketService;
+    private final UserRoleSyncService userRoleSyncService;
 
     private UUID resolveUserId(String header) {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
@@ -55,6 +57,7 @@ public class HoldingsController {
 
         List<CorporatePositionEntity> rawPositions = Collections.emptyList();
         if (userId != null) {
+            userRoleSyncService.syncUserInvestorRole(userId);
             rawPositions = positionRepository.findByUserId(userId);
         }
 

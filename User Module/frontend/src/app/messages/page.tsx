@@ -26,6 +26,7 @@ import {
 } from "@/services/chat/socketClient"
 import { ConnectionStatus } from "@/services/chat/socketTypes"
 import { communityService, CommunityMember } from "@/services/community/communityService"
+import { nodeApi } from "@/services/api/client"
 import { useAuthStore } from "@/stores/auth-store"
 import { cn, formatNumber, getInitials } from "@/lib/utils"
 
@@ -71,6 +72,7 @@ export default function MessagesPage() {
   const [pendingAttachments, setPendingAttachments] = useState<
     Array<{ url: string; name: string; size: number; mimeType: string; isImage: boolean }>
   >([])
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Real-Time Typing & Presence
@@ -91,8 +93,10 @@ export default function MessagesPage() {
 
   // New Chat Modal
   const [newChatModalOpen, setNewChatModalOpen] = useState(false)
-  const [allMembers, setAllMembers] = useState<CommunityMember[]>([])
+  const [allMembers, setAllMembers] = useState<Array<CommunityMember & { isFollowing?: boolean; isFollower?: boolean }>>([])
   const [loadingMembers, setLoadingMembers] = useState(false)
+  const [newChatSearch, setNewChatSearch] = useState("")
+  const [newChatTab, setNewChatTab] = useState<"all" | "following" | "followers">("all")
 
   // References & Stale Response Protection
   const chatScrollContainerRef = useRef<HTMLDivElement>(null)
@@ -719,27 +723,62 @@ export default function MessagesPage() {
     e.target.value = ""
     if (files.length === 0) return
 
-    const MAX_BYTES = 3 * 1024 * 1024
+    const MAX_BYTES = 1024 * 1024 * 1024 // 1 GB
     const results: Array<{ url: string; name: string; size: number; mimeType: string; isImage: boolean }> = []
+    const token = typeof window !== "undefined" ? localStorage.getItem("wq_auth_token") : null
+
     for (const file of files) {
       if (file.size > MAX_BYTES) {
-        alert(`File "${file.name}" exceeds the 3 MB attachment limit.`)
+        alert(`File "${file.name}" exceeds the 1 GB attachment limit.`)
         continue
       }
-      const dataUrl = await new Promise<string>((resolve) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "")
-        reader.onerror = () => resolve("")
-        reader.readAsDataURL(file)
-      })
-      if (dataUrl) {
-        results.push({
-          url: dataUrl,
-          name: file.name,
-          size: file.size,
-          mimeType: file.type || "application/octet-stream",
-          isImage: file.type.startsWith("image/"),
+      setUploadProgress(0)
+      try {
+        const uploaded = await new Promise<{ url: string; name: string; size: number; mimeType: string } | null>((resolve) => {
+          const xhr = new XMLHttpRequest()
+          xhr.open("POST", "/api/node/messages/upload")
+          xhr.setRequestHeader("Content-Type", "application/octet-stream")
+          xhr.setRequestHeader("x-file-name", encodeURIComponent(file.name))
+          xhr.setRequestHeader("x-file-type", file.type || "application/octet-stream")
+          if (authUser?.id) xhr.setRequestHeader("x-wq-user-id", authUser.id)
+          if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`)
+
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable) {
+              setUploadProgress(Math.round((ev.loaded / ev.total) * 100))
+            }
+          }
+          xhr.onload = () => {
+            try {
+              const json = JSON.parse(xhr.responseText || "{}")
+              if (xhr.status >= 200 && xhr.status < 300 && json?.success && json?.data?.url) {
+                resolve(json.data)
+              } else {
+                alert(json?.message || `Failed to upload "${file.name}"`)
+                resolve(null)
+              }
+            } catch {
+              resolve(null)
+            }
+          }
+          xhr.onerror = () => {
+            alert(`Network error uploading "${file.name}"`)
+            resolve(null)
+          }
+          xhr.send(file)
         })
+
+        if (uploaded) {
+          results.push({
+            url: uploaded.url,
+            name: uploaded.name || file.name,
+            size: uploaded.size ?? file.size,
+            mimeType: uploaded.mimeType || file.type || "application/octet-stream",
+            isImage: (uploaded.mimeType || file.type || "").startsWith("image/"),
+          })
+        }
+      } finally {
+        setUploadProgress(null)
       }
     }
     if (results.length > 0) {
@@ -998,18 +1037,73 @@ export default function MessagesPage() {
   // ── 10. Start New Chat Dialog ───────────────────────────────────────────────
   const handleOpenNewChat = async () => {
     setNewChatModalOpen(true)
-    if (allMembers.length === 0) {
-      setLoadingMembers(true)
-      try {
-        const members = await communityService.getMembers()
-        setAllMembers(members)
-      } catch (err) {
-        console.error("[Messages] Load members error:", err)
-      } finally {
-        setLoadingMembers(false)
+    setNewChatSearch("")
+    setNewChatTab("all")
+    if (!authUser?.id) return
+
+    setLoadingMembers(true)
+    try {
+      const [followingRes, followersRes] = await Promise.all([
+        nodeApi.get(`/follows/${encodeURIComponent(authUser.id)}/following`),
+        nodeApi.get(`/follows/${encodeURIComponent(authUser.id)}/followers`),
+      ])
+
+      const followingList: any[] = followingRes.data?.data?.list || []
+      const followersList: any[] = followersRes.data?.data?.list || []
+
+      const map = new Map<string, CommunityMember & { isFollowing?: boolean; isFollower?: boolean }>()
+
+      for (const u of followingList) {
+        const uid = u.wqUserId || u.id
+        if (!uid || uid === authUser.id) continue
+        map.set(uid, {
+          ...u,
+          id: uid,
+          wqUserId: uid,
+          isFollowing: true,
+          isFollower: false,
+        })
       }
+
+      for (const u of followersList) {
+        const uid = u.wqUserId || u.id
+        if (!uid || uid === authUser.id) continue
+        const existing = map.get(uid)
+        if (existing) {
+          existing.isFollower = true
+        } else {
+          map.set(uid, {
+            ...u,
+            id: uid,
+            wqUserId: uid,
+            isFollowing: false,
+            isFollower: true,
+          })
+        }
+      }
+
+      setAllMembers(Array.from(map.values()))
+    } catch (err) {
+      console.error("[Messages] Load following/followers error:", err)
+      setAllMembers([])
+    } finally {
+      setLoadingMembers(false)
     }
   }
+
+  const filteredNewChatMembers = useMemo(() => {
+    const q = newChatSearch.trim().toLowerCase()
+    return allMembers.filter((m) => {
+      if (newChatTab === "following" && !m.isFollowing) return false
+      if (newChatTab === "followers" && !m.isFollower) return false
+      if (!q) return true
+      return (
+        (m.name || "").toLowerCase().includes(q) ||
+        (m.username || "").toLowerCase().includes(q) ||
+        (m.headline || "").toLowerCase().includes(q)
+      )
+    })
+  }, [allMembers, newChatTab, newChatSearch])
 
   const handleSelectMemberToChat = async (targetMember: CommunityMember) => {
     try {
@@ -1270,8 +1364,8 @@ export default function MessagesPage() {
                           <div className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
                             {c.lastMessage?.isFromMe && (
                               <span className="shrink-0">
-                                {c.lastMessage.deliveryStatus === "READ" ? (
-                                  <CheckCheck className="h-3.5 w-3.5 text-emerald-500" />
+                                {c.lastMessage.isRead && c.lastMessage.deliveryStatus === "READ" ? (
+                                  <CheckCheck className="h-3.5 w-3.5 text-[#38bdf8]" />
                                 ) : c.lastMessage.deliveryStatus === "DELIVERED" ? (
                                   <CheckCheck className="h-3.5 w-3.5 text-slate-400" />
                                 ) : (
@@ -1571,8 +1665,8 @@ export default function MessagesPage() {
 
                                     {/* WhatsApp Ticks for Sender */}
                                     {isMe && !m.isDeleted && (
-                                      <span title={`Status: ${m.deliveryStatus || "SENT"}`}>
-                                        {m.deliveryStatus === "READ" ? (
+                                      <span title={`Status: ${m.isRead && m.deliveryStatus === "READ" ? "READ" : m.deliveryStatus || "SENT"}`}>
+                                        {m.isRead && m.deliveryStatus === "READ" ? (
                                           <CheckCheck className="h-3 w-3 text-[#38bdf8] drop-shadow-[0_0_3px_rgba(56,189,248,0.5)]" />
                                         ) : m.deliveryStatus === "DELIVERED" ? (
                                           <CheckCheck className="h-3 w-3 text-emerald-100/90" />
@@ -1721,6 +1815,12 @@ export default function MessagesPage() {
 
                 {/* ── Bottom Input Dispatch Bar ── */}
                 <div className="p-3 sm:p-4 border-t border-slate-200 dark:border-zinc-800/80 bg-white dark:bg-[#0c0e10] shrink-0">
+                  {uploadProgress !== null && (
+                    <div className="mb-2.5 flex items-center gap-2 text-xs text-emerald-600 dark:text-emerald-400 font-semibold">
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                      <span>Uploading attachment... {uploadProgress}%</span>
+                    </div>
+                  )}
                   {pendingAttachments.length > 0 && (
                     <div className="flex flex-wrap gap-2 mb-2.5">
                       {pendingAttachments.map((att, idx) => (
@@ -1915,15 +2015,54 @@ export default function MessagesPage() {
             </DialogHeader>
 
             <div className="space-y-3 pt-2">
+              {/* Search & Filter Controls */}
+              <div className="relative">
+                <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <Input
+                  value={newChatSearch}
+                  onChange={(e) => setNewChatSearch(e.target.value)}
+                  placeholder="Search following & followers by name or @username..."
+                  className="pl-8 h-8 text-xs bg-slate-50 dark:bg-zinc-900 border-slate-200 dark:border-zinc-800 rounded-xl"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    { key: "all", label: `All (${allMembers.length})` },
+                    { key: "following", label: `Following (${allMembers.filter((m) => m.isFollowing).length})` },
+                    { key: "followers", label: `Followers (${allMembers.filter((m) => m.isFollower).length})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setNewChatTab(tab.key)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer border",
+                      newChatTab === tab.key
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-slate-50 dark:bg-zinc-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-zinc-800 hover:border-emerald-500/40"
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
               <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-zinc-800/60">
                 {loadingMembers ? (
                   <div className="p-6 text-center">
                     <RefreshCw className="h-5 w-5 animate-spin mx-auto text-emerald-500" />
                   </div>
-                ) : allMembers.length === 0 ? (
-                  <p className="p-4 text-xs text-center text-slate-400">No members found</p>
+                ) : filteredNewChatMembers.length === 0 ? (
+                  <p className="p-4 text-xs text-center text-slate-400">
+                    {allMembers.length === 0
+                      ? "No following or followers yet. Follow members in Community to start a chat."
+                      : "No matching users found."}
+                  </p>
                 ) : (
-                  allMembers.map((m) => (
+                  filteredNewChatMembers.map((m) => (
                     <div
                       key={m.id}
                       onClick={() => handleSelectMemberToChat(m)}
@@ -1937,15 +2076,20 @@ export default function MessagesPage() {
                           </AvatarFallback>
                         </Avatar>
                         <div className="min-w-0">
-                          <span className="text-xs font-bold text-slate-900 dark:text-white block truncate">
-                            {m.name}
-                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                              {m.name}
+                            </span>
+                            <Badge variant="outline" className="text-[9px] px-1.5 py-0 border-emerald-500/30 text-emerald-600 dark:text-emerald-400">
+                              {m.isFollowing && m.isFollower ? "Mutual" : m.isFollowing ? "Following" : "Follower"}
+                            </Badge>
+                          </div>
                           <span className="text-[10px] text-slate-400 block truncate">
                             @{m.username}
                           </span>
                         </div>
                       </div>
-                      <Button size="sm" variant="outline" className="h-7 text-[11px] rounded-lg">
+                      <Button size="sm" variant="outline" className="h-7 text-[11px] rounded-lg shrink-0">
                         Chat
                       </Button>
                     </div>

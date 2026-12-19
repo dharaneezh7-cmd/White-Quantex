@@ -4,26 +4,55 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
-import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
+
+    private static final String[] PUBLIC_AUTH_ENDPOINTS = {
+            "/api/admin/login",
+            "/api/auth/login",
+            "/api/auth/register",
+            "/api/auth/demo-login",
+            "/api/auth/forgot-password",
+            "/api/auth/resend-otp",
+            "/api/auth/verify-otp",
+            "/api/auth/reset-password",
+            "/api/auth/verify-email"
+    };
+
+    private static final String[] PUBLIC_READ_ENDPOINTS = {
+            "/actuator/health/**",
+            "/api/markets/**",
+            "/api/market/**",
+            "/api/v1/market-data/**",
+            "/api/explore/overview",
+            "/api/explore/companies/**",
+            "/api/companies/**",
+            "/v3/api-docs/**",
+            "/swagger-ui/**",
+            "/swagger-ui.html"
+    };
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
@@ -32,24 +61,27 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        RequestMatcher bearerTokenRequest = request -> {
+            String auth = request.getHeader("Authorization");
+            return auth != null && auth.startsWith("Bearer ");
+        };
+
         http
-            .csrf(AbstractHttpConfigurer::disable)
+            .csrf(csrf -> csrf
+                .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
+                .ignoringRequestMatchers(PUBLIC_AUTH_ENDPOINTS)
+                .ignoringRequestMatchers(bearerTokenRequest)
+            )
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .exceptionHandling(ex -> ex
+                .authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED))
+            )
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/admin/login").permitAll()
-                .requestMatchers("/api/admin/**", "/api/kyc/admin/**").hasRole("ADMIN")
-                .requestMatchers(
-                    "/api/auth/**",
-                    "/api/markets/**",
-                    "/api/market/**",
-                    "/api/v1/market-data/**",
-                    "/api/explore/overview",
-                    "/api/explore/companies/**",
-                    "/api/companies/**",
-                    "/actuator/**"
-                ).permitAll()
-                .anyRequest().permitAll()
+                .requestMatchers(PUBLIC_AUTH_ENDPOINTS).permitAll()
+                .requestMatchers(PUBLIC_READ_ENDPOINTS).permitAll()
+                .requestMatchers("/api/admin/**", "/api/kyc/admin/**", "/actuator/**").hasRole("ADMIN")
+                .anyRequest().authenticated()
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
@@ -64,14 +96,11 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        
-        List<String> origins = new ArrayList<>(Arrays.asList(
-                "http://localhost:7000", "http://localhost:5173", "http://127.0.0.1:7000", "http://127.0.0.1:5173",
-                "http://localhost:7001", "http://127.0.0.1:7001"
-        ));
+
+        List<String> origins = new ArrayList<>();
         if (allowedOriginsConfig != null && !allowedOriginsConfig.isBlank()) {
-            for (String o : allowedOriginsConfig.split(",")) {
-                String trimmed = o.trim();
+            for (String origin : allowedOriginsConfig.split(",")) {
+                String trimmed = origin.trim();
                 if (!trimmed.isEmpty() && !origins.contains(trimmed)) {
                     origins.add(trimmed);
                 }
@@ -80,7 +109,13 @@ public class SecurityConfig {
 
         config.setAllowedOrigins(origins);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "X-WQ-User-Id", "X-Requested-With", "Origin", "Cookie"));
+        config.setAllowedHeaders(List.of(
+                "Authorization", "Content-Type", "Accept", "Origin", "Cookie",
+                "X-Requested-With", "X-XSRF-TOKEN",
+                "X-WQ-User-Id", "X-WQ-User-Email", "X-WQ-User-Name", "X-WQ-User-Username",
+                "X-WQ-User-Avatar", "X-WQ-User-Headline", "X-WQ-User-Role",
+                "X-WQ-User-Account-Type", "X-WQ-User-Verification"
+        ));
         config.setExposedHeaders(List.of("Set-Cookie", "Authorization"));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);

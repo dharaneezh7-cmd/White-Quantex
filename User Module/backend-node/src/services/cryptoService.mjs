@@ -1,7 +1,15 @@
 import crypto from "crypto"
 
-// Master salt for conversation key derivation
-const PLATFORM_KEY_SALT = process.env.CHAT_ENCRYPTION_SALT || "wq-sovereign-chat-master-salt-2026-v2"
+// Master salt for conversation key derivation (required in production)
+const PLATFORM_KEY_SALT = (() => {
+  const configured = process.env.CHAT_ENCRYPTION_SALT
+  if (configured && configured.trim() !== "") return configured
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("CHAT_ENCRYPTION_SALT environment variable must be set in production.")
+  }
+  console.warn("[crypto] CHAT_ENCRYPTION_SALT is not set; using ephemeral in-process salt for non-production.")
+  return crypto.randomBytes(32).toString("hex")
+})()
 
 /**
  * Derives a dedicated 256-bit AES-GCM symmetric key for a specific conversation.

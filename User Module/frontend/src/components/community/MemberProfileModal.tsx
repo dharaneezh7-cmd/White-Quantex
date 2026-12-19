@@ -93,7 +93,7 @@ function UserListTabContent({
   useEffect(() => {
     let isMounted = true
     setLoading(true)
-    const apiBase = import.meta.env.VITE_API_URL || "http://localhost:3001/api"
+    const apiBase = "/api/node"
     const target = encodeURIComponent(userId)
 
     fetch(`${apiBase}/follows/${target}/${type}`, {
@@ -136,7 +136,7 @@ function UserListTabContent({
     setFollowingMap((prev) => ({ ...prev, [targetId]: nextState }))
 
     try {
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:3001/api"
+      const apiBase = "/api/node"
       const res = await fetch(`${apiBase}/follows/${encodeURIComponent(targetId)}`, {
         method: currentlyFollowing ? "DELETE" : "POST",
         headers: {
@@ -333,27 +333,23 @@ export function MemberProfileModal({
   const followingCount = member.followingCount ?? 0
   const sampleDispatches = member.recentDispatches || []
   const postsCount = member.postsCount ?? sampleDispatches.length
-  const location = member.location || "San Francisco, CA"
+  const location = (member.location || "").trim()
   const rawType = ((member as any).accountType || (member as any).authorType || (member as any).authorAccountType || "").toUpperCase()
   const isCompanyAccount = rawType === "COMPANY" || rawType === "CORPORATE_ISSUER"
   const isVentureAccount = rawType === "VENTURE" || rawType === "VENTURE_CAPITAL"
-  const headline = member.headline || member.category || (isVerified ? "Verified Ecosystem Participant" : "Ecosystem Member")
-  const joinedDate = member.joinedDate || "Member since January 2024"
+  const headline = (member.headline || member.category || "").trim()
+  const joinedDate = member.joinedDate || (member.createdAt ? `Member since ${new Date(member.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" })}` : "")
 
-  const sectors = member.sectors && member.sectors.length > 0
-    ? member.sectors
-    : ["Distributed Systems", "Enterprise AI", "DeepTech", "Delaware Secondary"]
+  const rawSectors = (member as any).specializations || member.sectors
+  const sectors: string[] = Array.isArray(rawSectors)
+    ? rawSectors.filter((s: any) => typeof s === "string" && s.trim())
+    : []
 
   const accreditations = member.verifiedAccreditations && member.verifiedAccreditations.length > 0
     ? member.verifiedAccreditations.filter((a: string) => !/(kyc|aml|506|statutory|signatory)/i.test(a))
-    : [
-        "White Quantex Ecosystem Member",
-        "Verified Platform Contributor",
-      ]
+    : []
 
-  const defaultBio = member.bio || member.description || (
-    `${displayName} is an active technology architect and ecosystem participant on White Quantex. Spearheading enterprise systems development and ecosystem collaboration.`
-  )
+  const defaultBio = (member.bio || member.description || "").trim()
 
   const handleCopyLink = () => {
     const url = window.location.origin + `/profile?u=${username}`
@@ -622,31 +618,41 @@ export function MemberProfileModal({
 
             {/* TAB 1: OVERVIEW */}
             <TabsContent value="overview" className="space-y-4 focus-visible:outline-none">
-              <div className="space-y-1.5">
-                <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                  Biography & Executive Thesis
-                </h4>
-                <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-[#16181a] p-3.5 rounded-xl border border-slate-100 dark:border-zinc-800">
-                  {defaultBio}
-                </p>
-              </div>
+              {defaultBio && (
+                <div className="space-y-1.5">
+                  <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    Biography & Executive Thesis
+                  </h4>
+                  <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-[#16181a] p-3.5 rounded-xl border border-slate-100 dark:border-zinc-800">
+                    {defaultBio}
+                  </p>
+                </div>
+              )}
 
               {/* Sectors of focus */}
-              <div className="space-y-1.5">
-                <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                  Sectors & Expertise
-                </h4>
-                <div className="flex flex-wrap gap-1.5">
-                  {sectors.map((sec, idx) => (
-                    <span
-                      key={idx}
-                      className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
-                    >
-                      {sec}
-                    </span>
-                  ))}
+              {sectors.length > 0 && (
+                <div className="space-y-1.5">
+                  <h4 className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                    Sectors & Expertise
+                  </h4>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sectors.map((sec, idx) => (
+                      <span
+                        key={idx}
+                        className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
+                      >
+                        {sec}
+                      </span>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {!defaultBio && sectors.length === 0 && !member.companyId && (
+                <p className="text-xs text-slate-400 text-center py-6">
+                  No additional profile details provided yet.
+                </p>
+              )}
 
               {/* Affiliated entity or company if any */}
               {member.companyId && (

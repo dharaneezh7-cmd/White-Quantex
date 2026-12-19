@@ -39,6 +39,8 @@ public class UserEntity {
     @Column(columnDefinition = "TEXT")
     private String bio;
     @Column(columnDefinition = "TEXT")
+    private String specializations;
+    @Column(columnDefinition = "TEXT")
     private String avatarUrl;
     @Column(columnDefinition = "TEXT")
     private String coverImageUrl;
@@ -61,7 +63,7 @@ public class UserEntity {
     private String country;
 
     @Builder.Default
-    private String primaryRole = "FOUNDER";
+    private String primaryRole = "USER";
 
     @Builder.Default
     private String accountType = "individual";

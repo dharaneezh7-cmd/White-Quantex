@@ -1,3 +1,4 @@
+import crypto from "crypto"
 import express from "express"
 import TradingWallet from "../models/TradingWallet.mjs"
 import StockHolding from "../models/StockHolding.mjs"
@@ -139,7 +140,7 @@ router.post("/buy", async (req, res) => {
 
     const order = await TradeOrder.create({
       userId,
-      orderNumber: `ORD-BUY-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+      orderNumber: `ORD-BUY-${Date.now()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
       symbol: canonicalSymbol,
       name: quote.name || canonicalSymbol,
       exchange: quote.exchange || "NSE",
@@ -220,7 +221,7 @@ router.post("/sell", async (req, res) => {
 
     const order = await TradeOrder.create({
       userId,
-      orderNumber: `ORD-SELL-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+      orderNumber: `ORD-SELL-${Date.now()}-${crypto.randomBytes(4).toString("hex").toUpperCase()}`,
       symbol: canonicalSymbol,
       name: quote.name || canonicalSymbol,
       exchange: quote.exchange || "NSE",

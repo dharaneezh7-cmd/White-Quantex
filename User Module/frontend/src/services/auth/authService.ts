@@ -110,4 +110,12 @@ export const authService = {
   async verifyOtp(email: string, otp: string): Promise<void> {
     await springApi.post("/auth/verify-otp", { email, otp })
   },
+
+  async resendOtp(email: string): Promise<void> {
+    await springApi.post("/auth/resend-otp", { email })
+  },
+
+  async resetPassword(email: string, newPassword: string): Promise<void> {
+    await springApi.post("/auth/reset-password", { email, newPassword })
+  },
 }

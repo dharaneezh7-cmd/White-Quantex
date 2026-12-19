@@ -15,6 +15,36 @@ export default function VerifyOtpPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [verified, setVerified] = useState(false)
+  const [secondsLeft, setSecondsLeft] = useState(60)
+  const [resending, setResending] = useState(false)
+  const [resendMessage, setResendMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (verified || secondsLeft <= 0) return
+    const timer = setInterval(() => {
+      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [verified, secondsLeft])
+
+  const handleResendOtp = async () => {
+    setError(null)
+    setResendMessage(null)
+    if (!email.trim()) {
+      setError("Please provide your email address.")
+      return
+    }
+    setResending(true)
+    try {
+      await authService.resendOtp(email.trim())
+      setSecondsLeft(60)
+      setResendMessage("A new 6-digit OTP has been sent to your email.")
+    } catch (err: any) {
+      setError(err.response?.data?.message || "Failed to resend OTP. Please try again.")
+    } finally {
+      setResending(false)
+    }
+  }
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -49,7 +79,7 @@ export default function VerifyOtpPage() {
 
       setVerified(true)
     } catch (err: any) {
-      setError(err.response?.data?.message || "Invalid or expired OTP. Please try again or use dev code 123456.")
+      setError(err.response?.data?.message || "Invalid or expired OTP. Please request a new code.")
     } finally {
       setLoading(false)
     }
@@ -154,13 +184,30 @@ export default function VerifyOtpPage() {
                 maxLength={6}
                 value={otp}
                 onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
-                placeholder="123456"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--wq-border)] bg-[var(--wq-bg-elevated)] font-mono text-center tracking-[0.5em] text-lg font-bold text-[var(--wq-fg)] focus:outline-none focus:border-[#00d09c]"
               />
             </div>
 
-            <div className="p-3 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200/60 dark:border-blue-900/30 text-[11px] text-blue-800 dark:text-blue-300">
-              For testing in development: Use <strong>123456</strong>.
+            {resendMessage && (
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs font-semibold text-emerald-500">
+                {resendMessage}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between p-3 rounded-xl bg-[var(--wq-bg-elevated)] border border-[var(--wq-border)] text-[11px]">
+              <span className={secondsLeft > 0 ? "text-[var(--wq-fg-muted)]" : "text-rose-400 font-semibold"}>
+                {secondsLeft > 0
+                  ? `OTP expires in 0:${String(secondsLeft).padStart(2, "0")}`
+                  : "OTP expired (valid for 1 minute)"}
+              </span>
+              <button
+                type="button"
+                onClick={handleResendOtp}
+                disabled={resending || secondsLeft > 0}
+                className="font-bold text-[#00d09c] hover:underline disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {resending ? "Sending..." : "Resend OTP"}
+              </button>
             </div>
 
             <button

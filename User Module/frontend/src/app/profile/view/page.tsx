@@ -84,7 +84,7 @@ export default function ViewProfilePage() {
     let isMounted = true
     setLoading(true)
 
-    const apiBase = import.meta.env.VITE_API_URL || "http://localhost:3001/api"
+    const apiBase = "/api/node"
     fetch(`${apiBase}/members/${encodeURIComponent(targetId)}`, {
       headers: {
         ...(authUser?.id ? { "x-wq-user-id": authUser.id } : {}),
@@ -119,7 +119,7 @@ export default function ViewProfilePage() {
   useEffect(() => {
     if (activeTab === "followers" && member?.id) {
       setLoadingFollowers(true)
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:3001/api"
+      const apiBase = "/api/node"
       fetch(`${apiBase}/follows/${encodeURIComponent(member.id)}/followers`, {
         headers: {
           ...(authUser?.id ? { "x-wq-user-id": authUser.id } : {}),
@@ -141,7 +141,7 @@ export default function ViewProfilePage() {
   useEffect(() => {
     if (activeTab === "following" && member?.id) {
       setLoadingFollowing(true)
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:3001/api"
+      const apiBase = "/api/node"
       fetch(`${apiBase}/follows/${encodeURIComponent(member.id)}/following`, {
         headers: {
           ...(authUser?.id ? { "x-wq-user-id": authUser.id } : {}),
@@ -167,7 +167,7 @@ export default function ViewProfilePage() {
     setFollowersCount((prev) => Math.max(0, prev + (nextState ? 1 : -1)))
 
     try {
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:3001/api"
+      const apiBase = "/api/node"
       const res = await fetch(`${apiBase}/follows/${encodeURIComponent(member.id)}`, {
         method: nextState ? "POST" : "DELETE",
         headers: {
@@ -201,7 +201,7 @@ export default function ViewProfilePage() {
     }
 
     try {
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:3001/api"
+      const apiBase = "/api/node"
       await fetch(`${apiBase}/follows/${encodeURIComponent(targetUserId)}`, {
         method: nextStatus ? "POST" : "DELETE",
         headers: {
@@ -230,7 +230,7 @@ export default function ViewProfilePage() {
     )
 
     try {
-      const apiBase = import.meta.env.VITE_API_URL || "http://localhost:3001/api"
+      const apiBase = "/api/node"
       const res = await fetch(`${apiBase}/follows/${encodeURIComponent(targetFollowerId)}/private-access`, {
         method: "POST",
         headers: {
@@ -292,11 +292,17 @@ export default function ViewProfilePage() {
       (member.username && authUser.username && member.username.toLowerCase() === authUser.username.toLowerCase()))
   )
 
-  const displayName = member.name || "Ecosystem Participant"
-  const username = member.username || "member"
-  const headline = member.headline || "Verified Ecosystem Participant"
-  const location = member.location || "San Francisco, CA"
-  const bio = member.bio || `${displayName} is an active technology architect and ecosystem participant on White Quantex. Spearheading enterprise systems development and ecosystem collaboration.`
+  const displayName = member.name || "White Quantex Member"
+  const username = member.username || ""
+  const headline = (member.headline || "").trim()
+  const location = (member.location || "").trim()
+  const bio = (member.bio || "").trim()
+  const specializations: string[] = Array.isArray(member.specializations)
+    ? member.specializations.filter((s: any) => typeof s === "string" && s.trim())
+    : []
+  const joinedLabel = member.createdAt
+    ? `Joined ${new Date(member.createdAt).toLocaleDateString(undefined, { month: "short", year: "numeric" })}`
+    : ""
   const trustScore = typeof member.trustScore === "number" ? member.trustScore : 90
   const isVerified = member.verificationLevel && member.verificationLevel !== "NONE"
   const posts: PostItem[] = member.posts || []
@@ -345,17 +351,9 @@ export default function ViewProfilePage() {
             {/* ── Hero Profile Card (LinkedIn Style) ── */}
             <div className="rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-[#111315] shadow-sm overflow-hidden">
               {/* Cover Banner */}
-              <div className="relative h-36 sm:h-48 bg-gradient-to-r from-emerald-600 via-teal-700 to-slate-900 overflow-hidden">
+              <div className="relative h-36 sm:h-48 bg-[#CFC6B1] overflow-hidden">
                 <div className="absolute inset-0 bg-[radial-gradient(circle_at_20%_30%,rgba(255,255,255,0.2),transparent_70%)]" />
                 <div className="absolute inset-0 opacity-20 bg-[linear-gradient(to_right,#ffffff12_1px,transparent_1px),linear-gradient(to_bottom,#ffffff12_1px,transparent_1px)] bg-[size:20px_20px]" />
-
-                {/* Badge top left */}
-                <div className="absolute top-4 left-4 flex items-center gap-2">
-                  <Badge className="bg-black/40 backdrop-blur-md text-emerald-400 border border-white/10 text-xs font-bold py-1 px-3">
-                    <Sparkles className="h-3.5 w-3.5 mr-1.5 text-emerald-400" />
-                    Verified White Quantex Profile
-                  </Badge>
-                </div>
               </div>
 
               {/* Avatar & Action Section */}
@@ -384,11 +382,21 @@ export default function ViewProfilePage() {
                         )}
                       </div>
                       <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 flex-wrap">
-                        <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">@{username}</span>
-                        <span>•</span>
-                        <span className="flex items-center gap-1"><MapPin className="h-3 w-3 text-slate-400" /> {location}</span>
-                        <span>•</span>
-                        <span className="flex items-center gap-1"><Calendar className="h-3 w-3 text-slate-400" /> Joined Jan 2024</span>
+                        {username && (
+                          <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">@{username}</span>
+                        )}
+                        {location && (
+                          <>
+                            {username && <span>•</span>}
+                            <span className="flex items-center gap-1"><MapPin className="h-3 w-3 text-slate-400" /> {location}</span>
+                          </>
+                        )}
+                        {joinedLabel && (
+                          <>
+                            {(username || location) && <span>•</span>}
+                            <span className="flex items-center gap-1"><Calendar className="h-3 w-3 text-slate-400" /> {joinedLabel}</span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -451,33 +459,35 @@ export default function ViewProfilePage() {
                 </div>
 
                 {/* Professional Headline */}
-                <p className="text-sm sm:text-base font-semibold text-slate-800 dark:text-slate-200 leading-snug">
-                  {headline}
-                </p>
+                {headline && (
+                  <p className="text-sm sm:text-base font-semibold text-slate-800 dark:text-slate-200 leading-snug">
+                    {headline}
+                  </p>
+                )}
 
                 {/* ── Metric Cards Bar (Real Counts) ── */}
-                <div className="grid grid-cols-4 gap-2 pt-2 text-center">
-                  <div className="p-3 rounded-2xl border border-slate-100 dark:border-zinc-800 bg-slate-50/80 dark:bg-zinc-900/60">
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block">Trust Score</span>
-                    <span className="font-extrabold text-sm text-emerald-600 dark:text-emerald-400 flex items-center justify-center gap-1 mt-0.5">
-                      <ShieldCheck className="h-4 w-4 text-emerald-500" /> {trustScore}%
+                <div className="grid grid-cols-4 gap-2 pt-1 text-center">
+                  <div className="py-1.5 px-2.5 rounded-xl border border-slate-100 dark:border-zinc-800 bg-slate-50/80 dark:bg-zinc-900/60">
+                    <span className="text-[9px] text-slate-400 uppercase tracking-wider font-semibold block">Trust Score</span>
+                    <span className="font-extrabold text-xs text-emerald-600 dark:text-emerald-400 flex items-center justify-center gap-1 mt-0.5">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" /> {trustScore}%
                     </span>
                   </div>
 
                   <div
                     onClick={() => setActiveTab("followers")}
                     className={cn(
-                      "p-3 rounded-2xl border transition-all cursor-pointer group",
+                      "py-1.5 px-2.5 rounded-xl border transition-all cursor-pointer group",
                       activeTab === "followers"
                         ? "border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/20 shadow-xs"
                         : "border-slate-100 dark:border-zinc-800 bg-slate-50/80 dark:bg-zinc-900/60 hover:border-emerald-500/50 hover:bg-emerald-50/30 dark:hover:bg-emerald-900/10"
                     )}
                     title="Click to view full followers list"
                   >
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                    <span className="text-[9px] text-slate-400 uppercase tracking-wider font-semibold block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
                       Followers
                     </span>
-                    <span className="font-black text-sm text-slate-900 dark:text-white mt-0.5 block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                    <span className="font-black text-xs text-slate-900 dark:text-white mt-0.5 block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
                       {formatNumber(followersCount)}
                     </span>
                   </div>
@@ -485,17 +495,17 @@ export default function ViewProfilePage() {
                   <div
                     onClick={() => setActiveTab("following")}
                     className={cn(
-                      "p-3 rounded-2xl border transition-all cursor-pointer group",
+                      "py-1.5 px-2.5 rounded-xl border transition-all cursor-pointer group",
                       activeTab === "following"
                         ? "border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/20 shadow-xs"
                         : "border-slate-100 dark:border-zinc-800 bg-slate-50/80 dark:bg-zinc-900/60 hover:border-emerald-500/50 hover:bg-emerald-50/30 dark:hover:bg-emerald-900/10"
                     )}
                     title="Click to view full following list"
                   >
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                    <span className="text-[9px] text-slate-400 uppercase tracking-wider font-semibold block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
                       Following
                     </span>
-                    <span className="font-black text-sm text-slate-900 dark:text-white mt-0.5 block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                    <span className="font-black text-xs text-slate-900 dark:text-white mt-0.5 block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
                       {formatNumber(followingCount)}
                     </span>
                   </div>
@@ -503,17 +513,17 @@ export default function ViewProfilePage() {
                   <div
                     onClick={() => setActiveTab("activity")}
                     className={cn(
-                      "p-3 rounded-2xl border transition-all cursor-pointer group",
+                      "py-1.5 px-2.5 rounded-xl border transition-all cursor-pointer group",
                       activeTab === "activity"
                         ? "border-emerald-500 bg-emerald-50/60 dark:bg-emerald-950/20 shadow-xs"
                         : "border-slate-100 dark:border-zinc-800 bg-slate-50/80 dark:bg-zinc-900/60 hover:border-emerald-500/50 hover:bg-emerald-50/30 dark:hover:bg-emerald-900/10"
                     )}
                     title="Click to view dispatches & posts"
                   >
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-                      Dispatches
+                    <span className="text-[9px] text-slate-400 uppercase tracking-wider font-semibold block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                      Posts
                     </span>
-                    <span className="font-black text-sm text-slate-900 dark:text-white mt-0.5 block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                    <span className="font-black text-xs text-slate-900 dark:text-white mt-0.5 block group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
                       {posts.length}
                     </span>
                   </div>
@@ -529,7 +539,7 @@ export default function ViewProfilePage() {
                     About
                   </TabsTrigger>
                   <TabsTrigger value="activity" className="text-xs font-bold rounded-lg py-1.5 px-3 flex-1 min-w-[90px]">
-                    Activity ({posts.length})
+                    Posts ({posts.length})
                   </TabsTrigger>
                   <TabsTrigger value="communities" className="text-xs font-bold rounded-lg py-1.5 px-3 flex-1 min-w-[110px]">
                     Communities ({createdCommunities.length + joinedCommunities.length})
@@ -545,31 +555,43 @@ export default function ViewProfilePage() {
                 {/* ── TAB 1: ABOUT (BIO & EXPERTISE) ── */}
                 <TabsContent value="about" className="space-y-6 focus-visible:outline-none">
                   {/* Bio */}
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      Biography & Professional Thesis
-                    </h3>
-                    <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-[#16181a] p-4 rounded-2xl border border-slate-100 dark:border-zinc-800">
-                      {bio}
-                    </p>
-                  </div>
+                  {bio && (
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                        Biography & Professional Thesis
+                      </h3>
+                      <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-[#16181a] p-4 rounded-2xl border border-slate-100 dark:border-zinc-800">
+                        {bio}
+                      </p>
+                    </div>
+                  )}
 
                   {/* Sectors of focus */}
-                  <div className="space-y-2">
-                    <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      Sectors & Functional Expertise
-                    </h3>
-                    <div className="flex flex-wrap gap-2">
-                      {["Distributed Systems", "Enterprise AI", "DeepTech", "Delaware Secondary", "Secondary Clearing", "ISO-20022 Rails"].map((sec, idx) => (
-                        <span
-                          key={idx}
-                          className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
-                        >
-                          {sec}
-                        </span>
-                      ))}
+                  {specializations.length > 0 && (
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                        Sectors & Functional Expertise
+                      </h3>
+                      <div className="flex flex-wrap gap-2">
+                        {specializations.map((sec, idx) => (
+                          <span
+                            key={idx}
+                            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20"
+                          >
+                            {sec}
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
+
+                  {!bio && specializations.length === 0 && (
+                    <div className="py-10 text-center rounded-2xl border border-dashed border-slate-200 dark:border-zinc-800 bg-slate-50/50 dark:bg-[#16181a]">
+                      <p className="text-xs text-slate-400">
+                        {displayName} hasn&apos;t added profile details yet.
+                      </p>
+                    </div>
+                  )}
                 </TabsContent>
 
                 {/* ── TAB 2: ACTIVITY / POSTS ── */}

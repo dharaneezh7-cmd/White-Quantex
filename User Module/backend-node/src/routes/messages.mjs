@@ -1,7 +1,12 @@
 import { Router } from "express"
+import { uploadToDrive } from "../services/gdriveService.mjs"
+import fs from "node:fs"
+import path from "node:path"
+import crypto from "node:crypto"
 import { Conversation } from "../models/Conversation.mjs"
 import { Message } from "../models/Message.mjs"
 import { Member } from "../models/Member.mjs"
+import { Notification } from "../models/Notification.mjs"
 import { authMiddleware, requireAuth } from "../middleware/auth.mjs"
 import {
   encryptMessage,
@@ -25,6 +30,124 @@ import {
 
 const router = Router()
 router.use(authMiddleware)
+
+const MESSAGE_UPLOAD_DIR = path.resolve(process.cwd(), "uploads", "messages")
+const MAX_MESSAGE_UPLOAD_BYTES = 1024 * 1024 * 1024 // 1 GB
+fs.mkdirSync(MESSAGE_UPLOAD_DIR, { recursive: true })
+
+// POST /api/messages/upload - Stream large attachments (up to 1 GB) to disk
+router.post("/upload", requireAuth, (req, res) => {
+  req.setTimeout(0)
+  res.setTimeout(0)
+
+  let originalName = "attachment.bin"
+  try {
+    const rawHeader = req.headers["x-file-name"]
+    if (typeof rawHeader === "string" && rawHeader.trim()) {
+      originalName = path.basename(decodeURIComponent(rawHeader.trim()))
+    }
+  } catch {
+    originalName = "attachment.bin"
+  }
+
+  const safeName = originalName.replace(/[^a-zA-Z0-9._-]/g, "_") || "attachment.bin"
+  const storedName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safeName}`
+  const destPath = path.join(MESSAGE_UPLOAD_DIR, storedName)
+  const mimeType = typeof req.headers["x-file-type"] === "string" && req.headers["x-file-type"].trim()
+    ? req.headers["x-file-type"].trim()
+    : "application/octet-stream"
+
+  const writeStream = fs.createWriteStream(destPath)
+  let bytesReceived = 0
+  let aborted = false
+
+  const cleanup = () => {
+    fs.promises.unlink(destPath).catch(() => {})
+  }
+
+  req.on("data", (chunk) => {
+    if (aborted) return
+    bytesReceived += chunk.length
+    if (bytesReceived > MAX_MESSAGE_UPLOAD_BYTES) {
+      aborted = true
+      req.unpipe(writeStream)
+      writeStream.destroy()
+      cleanup()
+      if (!res.headersSent) {
+        res.status(413).json({ success: false, message: "File exceeds the 1 GB attachment limit." })
+      }
+      req.destroy()
+      return
+    }
+    if (!writeStream.write(chunk)) {
+      req.pause()
+      writeStream.once("drain", () => req.resume())
+    }
+  })
+
+  req.on("end", () => {
+    if (aborted) return
+    writeStream.end()
+  })
+
+  req.on("error", (err) => {
+    if (aborted) return
+    aborted = true
+    writeStream.destroy()
+    cleanup()
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, message: err.message || "Upload stream failed" })
+    }
+  })
+
+  writeStream.on("finish", async () => {
+    if (aborted) return
+    try {
+      const gdriveResult = await uploadToDrive(fs.createReadStream(destPath), {
+        fileName: originalName,
+        mimeType,
+      })
+      cleanup()
+      res.status(201).json({
+        success: true,
+        data: {
+          url: gdriveResult.proxyUrl,
+          fileId: gdriveResult.fileId,
+          name: originalName,
+          size: bytesReceived,
+          mimeType,
+        },
+      })
+    } catch (err) {
+      cleanup()
+      if (!res.headersSent) {
+        res.status(500).json({ success: false, message: err.message || "Failed to upload to Google Drive" })
+      }
+    }
+  })
+
+  writeStream.on("error", (err) => {
+    if (aborted) return
+    aborted = true
+    cleanup()
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, message: err.message || "Failed to write attachment" })
+    }
+  })
+})
+
+// GET /api/messages/files/:filename - Serve uploaded message attachments
+router.get("/files/:filename", (req, res) => {
+  const safeFile = path.basename(req.params.filename || "")
+  if (!safeFile) {
+    return res.status(400).json({ success: false, message: "Invalid filename" })
+  }
+  const filePath = path.join(MESSAGE_UPLOAD_DIR, safeFile)
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ success: false, message: "Attachment not found" })
+  }
+  res.sendFile(filePath)
+})
 
 // Helper to sanitize headline
 function sanitizeHeadline(str = "") {
@@ -433,10 +556,19 @@ router.get("/conversations", requireAuth, async (req, res) => {
       return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
     })
 
+    // Deduplicate by partner (e.g. if an older thread used username vs canonical wqUserId)
+    const seenPartners = new Set()
+    const deduped = formatted.filter((item) => {
+      const key = String(item.partner?.wqUserId || item.partner?.username || item.conversationId).toLowerCase()
+      if (seenPartners.has(key)) return false
+      seenPartners.add(key)
+      return true
+    })
+
     res.json({
       success: true,
       message: "Conversations retrieved",
-      data: formatted,
+      data: deduped,
     })
   } catch (err) {
     console.error("[Messages] GET conversations error:", err)
@@ -773,14 +905,17 @@ router.post("/send", requireAuth, async (req, res) => {
     notifyNewMessage(conversationId, dispatchedPayload)
     notifyChatForceUpdate(conversationId, dispatchedPayload, "NEW_MESSAGE")
 
-    // If recipient is offline or simulated partner, schedule automated realistic partner reply
-    if (!isRecipientOnline) {
-      schedulePartnerAutoReply({
-        conversationId,
-        senderId: currentUserId,
-        partnerId: recipient,
-        userContent: content.trim(),
-      })
+    // Persist push notification record in MongoDB for recipient
+    if (recipient && recipient !== currentUserId) {
+      Notification.create({
+        wqUserId: recipient,
+        type: "MESSAGE",
+        actorName: dispatchedPayload.senderName || "Member",
+        actorAvatarUrl: dispatchedPayload.senderAvatarUrl || "",
+        message: content ? content.trim().slice(0, 120) : "Sent you an encrypted message",
+        targetId: conversationId,
+        targetType: "MESSAGE",
+      }).catch((err) => console.error("[Messages] Notification persist error:", err))
     }
 
     res.json({
@@ -955,7 +1090,12 @@ router.post("/start", requireAuth, async (req, res) => {
 
     const conversationId = getDeterministicConversationId(currentUserId, targetId)
 
-    let conversation = await Conversation.findOne({ conversationId }).lean()
+    let conversation = await Conversation.findOne({
+      $or: [
+        { conversationId },
+        { participants: { $all: [currentUserId, targetId] } },
+      ],
+    }).lean()
 
     if (!conversation) {
       const created = await Conversation.create({

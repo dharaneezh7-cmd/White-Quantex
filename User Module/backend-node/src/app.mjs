@@ -13,6 +13,7 @@ import messagesRouter from "./routes/messages.mjs"
 import stockRoutes from "./routes/stockRoutes.mjs"
 import holdingRoutes from "./routes/holdingRoutes.mjs"
 import tradingRoutes from "./routes/tradingRoutes.mjs"
+import mediaRouter from "./routes/media.mjs"
 import { requireNotBanned } from "./middleware/auth.mjs"
 
 const app = express()
@@ -20,19 +21,34 @@ const app = express()
 // Trust local/Vite reverse proxy
 app.set("trust proxy", 1)
 
-// ── Security Hardening: Helmet with strict headers ───────────────────────────
-app.use(helmet({ contentSecurityPolicy: false }))
+// ── Security Hardening: Helmet with strict API headers ───────────────────────
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+  })
+)
 
-// ── Security Hardening: Restrict CORS from wildcards ─────────────────────────
+// ── Security Hardening: Env-driven CORS allow-list ───────────────────────────
 const ALLOWED_ORIGINS = new Set([
-  "http://localhost:7000",
-  "http://localhost:5173",
-  "http://127.0.0.1:7000",
-  "http://127.0.0.1:5173",
-  "http://localhost:7001",
-  "http://127.0.0.1:7001",
+  ...(process.env.NODE_ENV !== "production"
+    ? [
+        "http://localhost:7000",
+        "http://localhost:5173",
+        "http://127.0.0.1:7000",
+        "http://127.0.0.1:5173",
+        "http://localhost:7001",
+        "http://127.0.0.1:7001",
+      ]
+    : []),
   ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : []),
-  ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(",").map((s) => s.trim()) : []),
+  ...(process.env.ALLOWED_ORIGINS
+    ? process.env.ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean)
+    : []),
 ])
 
 app.use(
@@ -46,7 +62,21 @@ app.use(
     },
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-WQ-User-Id", "X-Requested-With", "Accept"],
+    allowedHeaders: [
+      "Content-Type",
+      "Authorization",
+      "X-Requested-With",
+      "Accept",
+      "X-WQ-User-Id",
+      "X-WQ-User-Email",
+      "X-WQ-User-Name",
+      "X-WQ-User-Username",
+      "X-WQ-User-Avatar",
+      "X-WQ-User-Headline",
+      "X-WQ-User-Role",
+      "X-WQ-User-Account-Type",
+      "X-WQ-User-Verification",
+    ],
   })
 )
 
@@ -89,16 +119,20 @@ app.use("/api/follows", requireNotBanned, (req, res, next) => {
 }, followsRouter)
 app.use("/api/members", requireNotBanned, membersRouter)
 app.use("/api/notifications", requireNotBanned, notificationsRouter)
-app.use("/api/messages", requireNotBanned, (req, res, next) => {
+app.use("/api/media", requireNotBanned, (req, res, next) => {
   if (["POST", "DELETE"].includes(req.method)) return mutationLimiter(req, res, next)
+  next()
+}, mediaRouter)
+app.use("/api/messages", requireNotBanned, (req, res, next) => {
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return mutationLimiter(req, res, next)
   next()
 }, messagesRouter)
 app.use("/api/stocks", stockRoutes)
-app.use("/api/holdings", (req, res, next) => {
+app.use("/api/holdings", requireNotBanned, (req, res, next) => {
   if (["POST", "PUT", "DELETE"].includes(req.method)) return mutationLimiter(req, res, next)
   next()
 }, holdingRoutes)
-app.use("/api/trading", (req, res, next) => {
+app.use("/api/trading", requireNotBanned, (req, res, next) => {
   if (["POST", "PUT", "DELETE"].includes(req.method)) return mutationLimiter(req, res, next)
   next()
 }, tradingRoutes)
@@ -108,13 +142,14 @@ app.use((req, res) => {
   res.status(404).json({ success: false, message: "Node API route not found" })
 })
 
-// Centralized Error Handler (Hides detailed internal stack traces from client)
+// Centralized Error Handler (Hides internal details and stack traces on 5xx)
 app.use((err, req, res, next) => {
   const isDev = process.env.NODE_ENV === "development"
+  const status = err.status || 500
   console.error(`[API Error] ${req.method} ${req.url}:`, err.message)
-  res.status(err.status || 500).json({
+  res.status(status).json({
     success: false,
-    message: err.message || "Internal server error",
+    message: status >= 500 && !isDev ? "Internal server error" : err.message || "Internal server error",
     ...(isDev ? { stack: err.stack } : {}),
   })
 })

@@ -20,6 +20,7 @@ import { InvestorCard } from "../../components/shared/InvestorCard"
 import { MemberProfileModal, type ProfileMemberData } from "../../components/community/MemberProfileModal"
 import { useAuthStore } from "../../stores/auth-store"
 import { communityService, type CommunityMember, type CommunityNotification } from "../../services/community/communityService"
+import { nodeApi } from "../../services/api/client"
 import { exploreService, type CorporateNews } from "../../services/explore/exploreService"
 import { getCompanyLogoStyle } from "../explore/utils/exploreUtils"
 import { formatNumber, getInitials, cn } from "../../lib/utils"
@@ -358,8 +359,7 @@ export default function CommunityPage() {
   const [isSearchVisibleMobile, setIsSearchVisibleMobile] = useState(true)
   const lastScrollY = useRef(0)
 
-  const handleFeedScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const currentScrollY = e.currentTarget.scrollTop
+  const updateSearchVisibility = (currentScrollY: number) => {
     const diff = currentScrollY - lastScrollY.current
 
     // Always show search bar when near the top of the feed
@@ -369,24 +369,34 @@ export default function CommunityPage() {
       return
     }
 
-    // Scroll delta threshold to avoid jitter / noise
-    if (Math.abs(diff) >= 8) {
-      if (diff > 0) {
-        // Scrolling DOWN -> SHOW search bar
-        setIsSearchVisibleMobile(true)
-      } else {
-        // Scrolling UPWARD -> HIDE search bar
-        setIsSearchVisibleMobile(false)
-      }
+    // Require higher upward scroll delta to re-show search bar (prevents touch jitter)
+    if (diff >= 12) {
+      // Scrolling DOWN -> HIDE search bar
+      setIsSearchVisibleMobile(false)
+      lastScrollY.current = currentScrollY
+    } else if (diff <= -40) {
+      // Deliberate scroll UPWARD -> SHOW search bar
+      setIsSearchVisibleMobile(true)
       lastScrollY.current = currentScrollY
     }
   }
+
+  const handleFeedScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    updateSearchVisibility(e.currentTarget.scrollTop)
+  }
+
+  useEffect(() => {
+    const onWindowScroll = () => updateSearchVisibility(window.scrollY)
+    window.addEventListener("scroll", onWindowScroll, { passive: true })
+    return () => window.removeEventListener("scroll", onWindowScroll)
+  }, [])
 
   const [postContent, setPostContent] = useState("")
   const [selectedPostType] = useState<string>("POST")
   const [selectedVisibility, setSelectedVisibility] = useState<"PUBLIC" | "PROTECTED" | "PRIVATE">("PUBLIC")
   const [selectedCommunityId, setSelectedCommunityId] = useState<string>("")
   const [mediaUrlInput, setMediaUrlInput] = useState("")
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false)
   const [createPostError, setCreatePostError] = useState<string | null>(null)
 
   // Edit Post State
@@ -422,7 +432,7 @@ export default function CommunityPage() {
     if (typeof window !== "undefined") return (sessionStorage.getItem("wq_comm_subfilter") as any) || "all"
     return "all"
   })
-  const [peopleSubFilter, setPeopleSubFilter] = useState<"all" | "founders" | "investors">(() => {
+  const [peopleSubFilter, setPeopleSubFilter] = useState<"all" | "founders" | "investors" | "following" | "followers">(() => {
     if (typeof window !== "undefined") return (sessionStorage.getItem("wq_people_subfilter") as any) || "all"
     return "all"
   })
@@ -748,13 +758,32 @@ export default function CommunityPage() {
     queryKey: ["community-members", peopleSubFilter, rightSearchQuery],
     queryFn: () =>
       communityService.getMembers(
-        peopleSubFilter === "all" ? undefined : peopleSubFilter === "founders" ? "FOUNDER" : "INVESTOR",
+        peopleSubFilter === "founders" ? "FOUNDER" : peopleSubFilter === "investors" ? "INVESTOR" : undefined,
         rightSearchQuery.trim() || undefined
       ),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   })
   const members: CommunityMember[] = membersData ?? []
+
+  const { data: myFollowersData = [] } = useQuery({
+    queryKey: ["community-my-followers", currentUser?.id],
+    queryFn: async () => {
+      if (!currentUser?.id) return []
+      const res = await nodeApi.get(`/follows/${encodeURIComponent(currentUser.id)}/followers`)
+      return (res.data?.data?.list || []) as Array<{ id: string; username?: string }>
+    },
+    enabled: Boolean(currentUser?.id && activeTab === "people"),
+    staleTime: 30_000,
+  })
+  const myFollowerIds = useMemo(() => {
+    const s = new Set<string>()
+    for (const f of myFollowersData) {
+      if (f.id) s.add(f.id)
+      if (f.username) s.add(f.username)
+    }
+    return s
+  }, [myFollowersData])
 
   const { data: notificationsData, isLoading: isNotificationsLoading } = useQuery({
     queryKey: ["community-notifications", notifFilter],
@@ -1603,21 +1632,37 @@ export default function CommunityPage() {
           {/* MOBILE TOP SEARCH BAR */}
           <div
             className={cn(
-              "md:hidden p-3 border-b border-slate-200 dark:border-zinc-800 bg-white/95 dark:bg-[#060809]/95 backdrop-blur-md sticky top-0 z-20 shrink-0 shadow-xs transition-all duration-300 ease-in-out transform",
+              "md:hidden bg-white/95 dark:bg-[#060809]/95 backdrop-blur-md sticky top-0 z-20 shrink-0 shadow-xs transition-all duration-300 ease-in-out overflow-hidden",
               isSearchVisibleMobile
-                ? "translate-y-0 opacity-100"
-                : "-translate-y-full opacity-0 pointer-events-none"
+                ? "max-h-20 p-3 border-b border-slate-200 dark:border-zinc-800 translate-y-0 opacity-100"
+                : "max-h-0 p-0 border-b-0 -translate-y-full opacity-0 pointer-events-none"
             )}
           >
-            <div className="flex items-center h-9 rounded-full border border-slate-200 dark:border-zinc-800 bg-slate-100/90 dark:bg-zinc-900/90 px-3.5 gap-2 shadow-xs">
-              <Search className="h-4 w-4 text-slate-400 shrink-0" />
-              <input
-                type="text"
-                placeholder="Search posts & people..."
-                value={rightSearchQuery}
-                onChange={(e) => setRightSearchQuery(e.target.value)}
-                className="w-full text-xs bg-transparent border-none outline-none text-slate-900 dark:text-white placeholder:text-slate-400 p-0 font-medium"
-              />
+            <div className="flex items-center gap-2">
+              <div className="flex-1 flex items-center h-9 rounded-full border border-slate-200 dark:border-zinc-800 bg-slate-100/90 dark:bg-zinc-900/90 px-3.5 gap-2 shadow-xs">
+                <Search className="h-4 w-4 text-slate-400 shrink-0" />
+                <input
+                  type="text"
+                  placeholder="Search posts & people..."
+                  value={rightSearchQuery}
+                  onChange={(e) => setRightSearchQuery(e.target.value)}
+                  className="w-full text-xs bg-transparent border-none outline-none text-slate-900 dark:text-white placeholder:text-slate-400 p-0 font-medium"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isAuthenticated || !currentUser?.id) {
+                    navigate("/login")
+                    return
+                  }
+                  setIsPostModalOpen(true)
+                }}
+                className="h-9 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-xs cursor-pointer active:scale-95 transition-all"
+              >
+                <PlusSquare className="h-3.5 w-3.5" />
+                <span>Post</span>
+              </button>
             </div>
           </div>
 
@@ -1889,16 +1934,29 @@ export default function CommunityPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setPeopleSubFilter("all")}
-                    className={cn(
-                      "px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer border",
-                      "bg-[#10B981] text-white border-[#10B981]"
-                    )}
-                  >
-                    All Members
-                  </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {(
+                    [
+                      { key: "all", label: "All Members" },
+                      { key: "following", label: "Following" },
+                      { key: "followers", label: "Followers" },
+                      { key: "founders", label: "Founders" },
+                      { key: "investors", label: "Investors" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      onClick={() => setPeopleSubFilter(item.key)}
+                      className={cn(
+                        "px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer border",
+                        peopleSubFilter === item.key
+                          ? "bg-[#10B981] text-white border-[#10B981]"
+                          : "bg-white dark:bg-zinc-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-zinc-800 hover:border-emerald-500/40"
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -1907,12 +1965,58 @@ export default function CommunityPage() {
                   <div className="col-span-full py-12 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
                     <Sparkles className="h-4 w-4 animate-spin text-slate-700 dark:text-white" /> Loading ecosystem members...
                   </div>
-                ) : members.length === 0 ? (
+                ) : members.filter((person) => {
+                  const isSelf = Boolean(
+                    (currentUser?.id && (person.id === currentUser.id || person.wqUserId === currentUser.id)) ||
+                    (currentUserDisplayName && person.name && currentUserDisplayName.toLowerCase().trim() === person.name.toLowerCase().trim()) ||
+                    (currentUser.username && person.username && currentUser.username.toLowerCase().trim() === person.username.toLowerCase().trim())
+                  )
+                  if (isSelf) return false
+                  if (peopleSubFilter === "following") {
+                    return Boolean(
+                      followedUsersMap[person.id] ||
+                      (person.wqUserId && followedUsersMap[person.wqUserId]) ||
+                      (person.username && followedUsersMap[person.username])
+                    )
+                  }
+                  if (peopleSubFilter === "followers") {
+                    return Boolean(
+                      myFollowerIds.has(person.id) ||
+                      (person.wqUserId && myFollowerIds.has(person.wqUserId)) ||
+                      (person.username && myFollowerIds.has(person.username))
+                    )
+                  }
+                  return true
+                }).length === 0 ? (
                   <div className="col-span-full py-12 text-center text-xs text-slate-500">
-                    No members found matching your search.
+                    No members found matching your filter.
                   </div>
                 ) : (
-                  members.map((person, i) => {
+                  members
+                    .filter((person) => {
+                      const isSelf = Boolean(
+                        (currentUser?.id && (person.id === currentUser.id || person.wqUserId === currentUser.id)) ||
+                        (currentUserDisplayName && person.name && currentUserDisplayName.toLowerCase().trim() === person.name.toLowerCase().trim()) ||
+                        (currentUser.username && person.username && currentUser.username.toLowerCase().trim() === person.username.toLowerCase().trim())
+                      )
+                      if (isSelf) return false
+                      if (peopleSubFilter === "following") {
+                        return Boolean(
+                          followedUsersMap[person.id] ||
+                          (person.wqUserId && followedUsersMap[person.wqUserId]) ||
+                          (person.username && followedUsersMap[person.username])
+                        )
+                      }
+                      if (peopleSubFilter === "followers") {
+                        return Boolean(
+                          myFollowerIds.has(person.id) ||
+                          (person.wqUserId && myFollowerIds.has(person.wqUserId)) ||
+                          (person.username && myFollowerIds.has(person.username))
+                        )
+                      }
+                      return true
+                    })
+                    .map((person, i) => {
                     const isUserFollowed = Boolean(
                       followedUsersMap[person.id] ||
                       (person.wqUserId && followedUsersMap[person.wqUserId]) ||
@@ -3311,15 +3415,29 @@ export default function CommunityPage() {
                         </p>
 
                         {/* Post Media Attachment */}
-                        {post.mediaUrls && post.mediaUrls.length > 0 && (
-                          <div className="relative overflow-hidden rounded-[10px] border border-slate-200 dark:border-zinc-800 bg-black/40 p-1">
-                            <img
-                              src={post.mediaUrls[0]}
-                              alt="Post attachment"
-                              className="w-full object-cover max-h-96 rounded-[8px]"
-                            />
-                          </div>
-                        )}
+                        {post.mediaUrls && post.mediaUrls.length > 0 && (() => {
+                          const mediaUrl = post.mediaUrls[0]
+                          const isVideo = /\.(mp4|webm|ogg|mov)(\?|$)/i.test(mediaUrl) || mediaUrl.includes("type=video")
+                          return (
+                            <div className="relative overflow-hidden rounded-[10px] border border-slate-200 dark:border-zinc-800 bg-black/40 p-1">
+                              {isVideo ? (
+                                <video
+                                  src={mediaUrl}
+                                  controls
+                                  playsInline
+                                  preload="metadata"
+                                  className="w-full max-h-96 rounded-[8px] bg-black"
+                                />
+                              ) : (
+                                <img
+                                  src={mediaUrl}
+                                  alt="Post attachment"
+                                  className="w-full object-cover max-h-96 rounded-[8px]"
+                                />
+                              )}
+                            </div>
+                          )
+                        })()}
 
                         {/* Post Action Buttons */}
                         <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-zinc-800 text-xs">
@@ -3641,47 +3759,69 @@ export default function CommunityPage() {
                 </div>
               </div>
 
-              {/* Optional Community Hub Selection */}
-              <div className="space-y-1.5">
-                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                  <span>Community Hub (Optional)</span>
-                  {selectedCommunityId && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedCommunityId("")}
-                      className="text-[10px] text-emerald-500 hover:underline cursor-pointer"
-                    >
-                      Clear Hub
-                    </button>
-                  )}
-                </label>
-                <select
-                  value={selectedCommunityId}
-                  onChange={(e) => setSelectedCommunityId(e.target.value)}
-                  className="w-full h-9 text-xs bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-white rounded-[8px] px-2.5 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                >
-                  <option value="">General Ecosystem Feed (No Hub)</option>
-                  {communities
-                    .filter((c: any) => !c.isPrivate || c.isOwner || c.isJoined || c.hasAccess)
-                    .map((c: any) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.membersCount || 1} members)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
               {/* Attachment Input */}
               <div className="space-y-1.5">
                 <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                  <ImageIcon className="h-3.5 w-3.5 text-slate-400" /> Image / Media URL (Optional)
+                  <ImageIcon className="h-3.5 w-3.5 text-slate-400" /> Image / Video (Optional)
                 </label>
-                <Input
-                  placeholder="Paste image or media link..."
-                  value={mediaUrlInput}
-                  onChange={(e) => setMediaUrlInput(e.target.value)}
-                  className="h-8 text-xs bg-slate-50 dark:bg-zinc-900/90 border-slate-200 dark:border-zinc-800 rounded-[8px]"
-                />
+                <div className="flex items-center gap-2">
+                  <label className={`h-8 px-3 inline-flex items-center gap-1.5 rounded-[8px] text-white text-[11px] font-bold shrink-0 transition-all ${isUploadingMedia ? "bg-emerald-600/70 cursor-wait" : "bg-emerald-600 hover:bg-emerald-700 cursor-pointer"}`}>
+                    {isUploadingMedia ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Uploading...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        <span>{mediaUrlInput ? "Change Photo / Video" : "Upload Photo / Video"}</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*,video/*"
+                      disabled={isUploadingMedia}
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0]
+                        e.target.value = ""
+                        if (!file) return
+                        setIsUploadingMedia(true)
+                        try {
+                          const formData = new FormData()
+                          formData.append("file", file)
+                          const { data: json } = await nodeApi.post("/media/upload", formData, {
+                            headers: { "Content-Type": "multipart/form-data" },
+                          })
+                          if (!json?.success || !json?.data?.proxyUrl) {
+                            throw new Error(json?.message || "Upload failed")
+                          }
+                          const isVideo = file.type.startsWith("video/")
+                          setMediaUrlInput(isVideo ? `${json.data.proxyUrl}?type=video` : json.data.proxyUrl)
+                        } catch (err: any) {
+                          alert(err?.message || "Failed to upload media to Google Drive.")
+                        } finally {
+                          setIsUploadingMedia(false)
+                        }
+                      }}
+                    />
+                  </label>
+                  {mediaUrlInput && !isUploadingMedia && (
+                    <button
+                      type="button"
+                      onClick={() => setMediaUrlInput("")}
+                      className="h-8 px-2.5 rounded-[8px] border border-slate-200 dark:border-zinc-800 text-[11px] font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      Remove Media
+                    </button>
+                  )}
+                </div>
+                {isUploadingMedia && (
+                  <div className="flex items-center gap-2 pt-1 text-[11px] text-emerald-500 font-medium animate-pulse">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <span>Uploading media to Google Drive, please wait...</span>
+                  </div>
+                )}
               </div>
 
               {/* Modal Buttons */}

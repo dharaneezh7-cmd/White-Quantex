@@ -1,6 +1,43 @@
 import { Server } from "socket.io"
 import { Conversation } from "../models/Conversation.mjs"
 import { Message } from "../models/Message.mjs"
+import { verifyHs256Jwt } from "../middleware/auth.mjs"
+
+const SOCKET_ALLOWED_ORIGINS = new Set([
+  ...(process.env.NODE_ENV !== "production"
+    ? [
+        "http://localhost:7000",
+        "http://localhost:5173",
+        "http://127.0.0.1:7000",
+        "http://127.0.0.1:5173",
+        "http://localhost:7001",
+        "http://127.0.0.1:7001",
+      ]
+    : []),
+  ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : []),
+  ...(process.env.ALLOWED_ORIGINS
+    ? process.env.ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean)
+    : []),
+])
+
+function extractSocketToken(socket) {
+  const authToken = socket.handshake?.auth?.token
+  if (typeof authToken === "string" && authToken.trim()) return authToken.trim()
+
+  const authHeader = socket.handshake?.headers?.authorization
+  if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+    const token = authHeader.slice(7).trim()
+    if (token) return token
+  }
+
+  const cookieHeader = socket.handshake?.headers?.cookie || ""
+  const match = cookieHeader.match(/(?:^|;\s*)wq_auth_token=([^;]+)/)
+  if (match && match[1]) {
+    const token = decodeURIComponent(match[1].trim())
+    if (token) return token
+  }
+  return null
+}
 
 let io = null
 
@@ -16,20 +53,47 @@ const socketRateLimits = new Map()
 export function initSocketIO(httpServer) {
   io = new Server(httpServer, {
     cors: {
-      origin: "*",
+      origin: (origin, callback) => {
+        if (!origin || SOCKET_ALLOWED_ORIGINS.has(origin)) {
+          return callback(null, true)
+        }
+        return callback(new Error("CORS origin not allowed for Socket.IO"))
+      },
       methods: ["GET", "POST", "PUT", "DELETE"],
       credentials: true,
     },
-    transports: ["websocket", "polling"],
+    transports: ["polling", "websocket"],
     pingTimeout: 20000,
     pingInterval: 25000,
   })
 
   // Middleware: Authentication & Identity Validation
   io.use((socket, next) => {
+    const jwtSecret = process.env.JWT_SECRET
+    const token = extractSocketToken(socket)
+
+    if (jwtSecret && jwtSecret.trim() !== "") {
+      if (!token) {
+        return next(new Error("Authentication error: JWT token is required"))
+      }
+      const claims = verifyHs256Jwt(token, jwtSecret)
+      if (!claims) {
+        return next(new Error("Authentication error: invalid or expired token"))
+      }
+      const email = String(claims.email || "")
+      socket.user = {
+        id: String(claims.sub).trim(),
+        username: String(claims.username || (email ? email.split("@")[0] : "ecosystem_member")).trim(),
+      }
+      return next()
+    }
+
+    if (process.env.NODE_ENV === "production") {
+      return next(new Error("Authentication error: server JWT secret is not configured"))
+    }
+
     const auth = socket.handshake.auth || {}
     const query = socket.handshake.query || {}
-
     const wqUserId = auth.wqUserId || query.wqUserId || auth.userId || query.userId
     const username = auth.username || query.username || "ecosystem_member"
 
@@ -37,7 +101,6 @@ export function initSocketIO(httpServer) {
       return next(new Error("Authentication error: valid wqUserId is required"))
     }
 
-    // Attach validated identity to socket instance
     socket.user = {
       id: wqUserId.trim(),
       username: String(username).trim(),
@@ -404,6 +467,15 @@ export function notifyNewMessage(conversationId, messageItem) {
       conversationId,
       message: messageItem,
       type: "NEW_MESSAGE",
+    })
+    io.to(`user:${messageItem.recipientWqUserId}`).emit("notification:new", {
+      type: "MESSAGE",
+      conversationId,
+      senderId: messageItem.senderWqUserId,
+      senderName: messageItem.senderName || "New Message",
+      senderAvatarUrl: messageItem.senderAvatarUrl || "",
+      preview: messageItem.content || "Sent a message",
+      createdAt: messageItem.createdAt,
     })
   }
 

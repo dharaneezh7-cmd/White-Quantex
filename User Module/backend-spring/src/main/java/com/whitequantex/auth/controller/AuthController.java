@@ -4,12 +4,16 @@ import com.whitequantex.auth.dto.RecordActivityRequest;
 import com.whitequantex.auth.dto.UpdateProfileRequest;
 import com.whitequantex.auth.dto.UserActivityDto;
 import com.whitequantex.auth.dto.UserSessionDto;
+import com.whitequantex.auth.entity.OtpVerificationEntity;
 import com.whitequantex.auth.entity.UserSessionEntity;
+import com.whitequantex.auth.repository.OtpVerificationRepository;
+import com.whitequantex.auth.service.EmailService;
 import com.whitequantex.auth.service.UserSessionService;
 import com.whitequantex.common.ApiResponse;
 import com.whitequantex.security.JwtTokenService;
 import com.whitequantex.users.entity.UserEntity;
 import com.whitequantex.users.repository.UserRepository;
+import com.whitequantex.users.service.UserRoleSyncService;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -25,14 +29,17 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -41,12 +48,27 @@ import java.util.concurrent.ConcurrentHashMap;
 public class AuthController {
 
     private final UserRepository userRepository;
+    private final UserRoleSyncService userRoleSyncService;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenService jwtTokenService;
     private final UserSessionService userSessionService;
+    private final EmailService emailService;
+    private final OtpVerificationRepository otpVerificationRepository;
 
-    // In-memory OTP storage for validation
-    private final Map<String, String> otpStore = new ConcurrentHashMap<>();
+    private String generateAndSaveOtp(String email, String purpose) {
+        String emailKey = email.trim().toLowerCase();
+        String otp = String.format("%06d", new SecureRandom().nextInt(1_000_000));
+        OtpVerificationEntity entity = OtpVerificationEntity.builder()
+                .email(emailKey)
+                .otpCode(otp)
+                .purpose(purpose)
+                .expiresAt(LocalDateTime.now().plusMinutes(1))
+                .verified(false)
+                .createdAt(LocalDateTime.now())
+                .build();
+        otpVerificationRepository.save(entity);
+        return otp;
+    }
 
     private String attachAuthCookie(HttpServletResponse response, UserEntity user, HttpServletRequest request) {
         String token = jwtTokenService.generateToken(user.getId(), user.getEmail(), user.getPrimaryRole());
@@ -159,7 +181,7 @@ public class AuthController {
                 .state(state)
                 .country(country)
                 .location(combinedLocation)
-                .primaryRole(req.getRole() != null && !req.getRole().isBlank() ? req.getRole() : "USER")
+                .primaryRole("USER")
                 .verificationLevel("NONE")
                 .kycStatus("NOT_STARTED")
                 .trustScore(40)
@@ -172,9 +194,14 @@ public class AuthController {
         // Attach secure HttpOnly JWT session cookie and create active session in database
         attachAuthCookie(response, user, request);
 
-        // Seed verification OTP for newly registered email
-        if (req.getEmail() != null) {
-            otpStore.put(req.getEmail().trim().toLowerCase(), "123456");
+        // Seed and send verification OTP for newly registered email
+        if (req.getEmail() != null && !req.getEmail().isBlank()) {
+            String regOtp = generateAndSaveOtp(req.getEmail(), "Account Verification");
+            try {
+                emailService.sendOtpEmail(req.getEmail().trim(), regOtp, "Account Verification");
+            } catch (Exception mailEx) {
+                log.warn("Failed to send registration OTP email to {}: {}", req.getEmail(), mailEx.getMessage());
+            }
         }
 
         return ResponseEntity.ok(ApiResponse.success(user, "WQ identity created successfully. Please verify your email to continue. KYC status is NOT_STARTED."));
@@ -372,6 +399,9 @@ public class AuthController {
         if (req.getBio() != null) {
             user.setBio(req.getBio().trim());
         }
+        if (req.getSpecializations() != null) {
+            user.setSpecializations(req.getSpecializations().trim());
+        }
         if (req.getLocation() != null) {
             user.setLocation(req.getLocation().trim());
         }
@@ -396,9 +426,7 @@ public class AuthController {
         if (req.getCountry() != null) {
             user.setCountry(req.getCountry().trim());
         }
-        if (req.getPrimaryRole() != null && !req.getPrimaryRole().isBlank()) {
-            user.setPrimaryRole(req.getPrimaryRole().trim().toUpperCase());
-        }
+        // Role is managed automatically based on holdings (USER / INVESTOR) or company OTP verification (FOUNDER)
 
         user.setUpdatedAt(Instant.now());
         UserEntity savedUser = userRepository.save(user);
@@ -432,6 +460,46 @@ public class AuthController {
         SecurityContextHolder.clearContext();
 
         return ResponseEntity.ok(ApiResponse.success(null, "Logged out successfully and user session deleted."));
+    }
+
+    @GetMapping("/directory")
+    public ResponseEntity<ApiResponse<List<java.util.Map<String, Object>>>> getUserDirectory() {
+        List<java.util.Map<String, Object>> directory = userRepository.findAll().stream()
+                .filter(u -> Boolean.TRUE.equals(u.getIsActive()))
+                .filter(u -> u.getPrimaryRole() == null || !"ADMIN".equalsIgnoreCase(u.getPrimaryRole()))
+                .map(u -> {
+                    String fullName = (u.getDisplayName() != null && !u.getDisplayName().isBlank())
+                            ? u.getDisplayName().trim()
+                            : ((u.getFirstName() != null ? u.getFirstName() : "") + " " + (u.getLastName() != null ? u.getLastName() : "")).trim();
+                    if (fullName.isBlank()) {
+                        fullName = u.getUsername() != null ? u.getUsername() : "White Quantex Member";
+                    }
+                    String uname = (u.getUsername() != null && !u.getUsername().isBlank())
+                            ? u.getUsername().trim()
+                            : "user_" + u.getId().toString().substring(0, 8);
+                    java.util.Map<String, Object> item = new java.util.LinkedHashMap<>();
+                    item.put("id", u.getId().toString());
+                    item.put("name", fullName);
+                    item.put("username", uname);
+                    item.put("headline", u.getHeadline() != null ? u.getHeadline() : "");
+                    item.put("bio", u.getBio() != null ? u.getBio() : "");
+                    item.put("location", u.getLocation() != null ? u.getLocation() : "");
+                    List<String> specs = (u.getSpecializations() != null && !u.getSpecializations().isBlank())
+                            ? java.util.Arrays.stream(u.getSpecializations().split(","))
+                                    .map(String::trim)
+                                    .filter(s -> !s.isEmpty())
+                                    .toList()
+                            : List.of();
+                    item.put("specializations", specs);
+                    item.put("createdAt", u.getCreatedAt() != null ? u.getCreatedAt().toString() : null);
+                    item.put("avatarUrl", u.getAvatarUrl() != null ? u.getAvatarUrl() : "");
+                    item.put("role", u.getPrimaryRole() != null ? u.getPrimaryRole() : "USER");
+                    item.put("verificationLevel", u.getVerificationLevel() != null ? u.getVerificationLevel() : "NONE");
+                    item.put("trustScore", u.getTrustScore() != null ? u.getTrustScore() : 50);
+                    return item;
+                })
+                .toList();
+        return ResponseEntity.ok(ApiResponse.success(directory, "User directory retrieved"));
     }
 
     // =========================================================================
@@ -568,23 +636,61 @@ public class AuthController {
 
     @PostMapping("/forgot-password")
     public ResponseEntity<ApiResponse<String>> forgotPassword(@RequestBody ForgotPasswordRequest req) {
-        String generatedOtp = "123456"; // Default OTP for verification
-        otpStore.put(req.getEmail(), generatedOtp);
-        
-        // Sender: whitequantex@gmail.com
-        return ResponseEntity.ok(ApiResponse.success("OTP sent from whitequantex@gmail.com to " + req.getEmail(), "OTP sent successfully"));
+        if (req.getEmail() == null || req.getEmail().isBlank()) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("Email is required."));
+        }
+        String generatedOtp = generateAndSaveOtp(req.getEmail(), "Password Reset");
+        try {
+            emailService.sendOtpEmail(req.getEmail().trim(), generatedOtp, "Password Reset");
+        } catch (Exception e) {
+            log.error("Failed to send OTP email to {}: {}", req.getEmail(), e.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(ApiResponse.error("Failed to send OTP email. Please check mail configuration."));
+        }
+        return ResponseEntity.ok(ApiResponse.success("OTP sent from whitequantex@gmail.com to " + req.getEmail().trim(), "OTP sent successfully"));
+    }
+
+    @PostMapping("/resend-otp")
+    public ResponseEntity<ApiResponse<String>> resendOtp(@RequestBody ForgotPasswordRequest req) {
+        if (req.getEmail() == null || req.getEmail().isBlank()) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("Email is required."));
+        }
+        String generatedOtp = generateAndSaveOtp(req.getEmail(), "Account Verification");
+        try {
+            emailService.sendOtpEmail(req.getEmail().trim(), generatedOtp, "Account Verification");
+        } catch (Exception e) {
+            log.error("Failed to resend OTP email to {}: {}", req.getEmail(), e.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(ApiResponse.error("Failed to send OTP email. Please check mail configuration."));
+        }
+        return ResponseEntity.ok(ApiResponse.success("OTP resent from whitequantex@gmail.com to " + req.getEmail().trim(), "OTP resent successfully"));
     }
 
     @PostMapping("/verify-otp")
     public ResponseEntity<ApiResponse<UserEntity>> verifyOtp(@RequestBody VerifyOtpRequest req) {
         String email = req.getEmail() != null ? req.getEmail().trim().toLowerCase() : "";
-        String storedOtp = otpStore.get(email);
-        boolean isMasterOtp = "123456".equals(req.getOtp());
+        String otpInput = req.getOtp() != null ? req.getOtp().trim() : "";
 
-        if ((storedOtp == null || !storedOtp.equals(req.getOtp())) && !isMasterOtp) {
-            return ResponseEntity.badRequest().body(ApiResponse.error("Invalid or expired OTP."));
+        Optional<OtpVerificationEntity> otpOpt = otpVerificationRepository
+                .findTopByEmailAndVerifiedFalseOrderByCreatedAtDesc(email);
+
+        if (otpOpt.isEmpty()) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("No active OTP found. Please request a new code."));
         }
-        otpStore.remove(email);
+
+        OtpVerificationEntity otpEntity = otpOpt.get();
+        if (otpEntity.getExpiresAt().isBefore(LocalDateTime.now())) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("OTP has expired (valid for 1 minute). Please request a new code."));
+        }
+
+        if (!MessageDigest.isEqual(
+                otpEntity.getOtpCode().getBytes(StandardCharsets.UTF_8),
+                otpInput.getBytes(StandardCharsets.UTF_8))) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("Invalid OTP. Please check the code and try again."));
+        }
+
+        otpEntity.setVerified(true);
+        otpVerificationRepository.save(otpEntity);
 
         UserEntity user = userRepository.findByEmail(email).orElse(null);
         if (user != null) {
@@ -594,6 +700,34 @@ public class AuthController {
         }
 
         return ResponseEntity.ok(ApiResponse.success(null, "OTP verified successfully."));
+    }
+
+    @PostMapping("/reset-password")
+    public ResponseEntity<ApiResponse<Void>> resetPassword(@RequestBody Map<String, String> payload) {
+        String email = payload.get("email") != null ? payload.get("email").trim().toLowerCase() : "";
+        String newPassword = payload.get("newPassword");
+
+        if (email.isBlank() || newPassword == null || newPassword.length() < 6) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("Valid email and password (min 6 characters) are required."));
+        }
+
+        Optional<OtpVerificationEntity> verifiedOtpOpt = otpVerificationRepository
+                .findTopByEmailAndPurposeAndVerifiedTrueOrderByCreatedAtDesc(email, "Password Reset");
+        if (verifiedOtpOpt.isEmpty() ||
+                verifiedOtpOpt.get().getCreatedAt().isBefore(LocalDateTime.now().minusMinutes(10))) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(ApiResponse.error("Please verify your password reset OTP before setting a new password."));
+        }
+
+        UserEntity user = userRepository.findByEmail(email).orElse(null);
+        if (user == null) {
+            return ResponseEntity.badRequest().body(ApiResponse.error("Unable to reset password for this account."));
+        }
+
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+        otpVerificationRepository.delete(verifiedOtpOpt.get());
+        return ResponseEntity.ok(ApiResponse.success(null, "Password reset successfully."));
     }
 
     @PostMapping("/verify-email")

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react"
+import React, { useState, useEffect, useRef, lazy, Suspense } from "react"
 import { Link, useSearchParams, useNavigate, useLocation } from "react-router"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useAuthStore } from "../../stores/auth-store"
@@ -26,13 +26,26 @@ import {
 
 import { getCompanyLogoStyle } from "./utils/exploreUtils"
 import { ExploreOverviewTab } from "./components/ExploreOverviewTab"
-import { ExplorePositionsTab } from "./components/ExplorePositionsTab"
-import { ExploreOrdersTab } from "./components/ExploreOrdersTab"
-import { ExploreWatchlistsTab } from "./components/ExploreWatchlistsTab"
-import { ExploreIndexTab } from "./components/ExploreIndexTab"
-import { ExploreNewsTab } from "./components/ExploreNewsTab"
-import { ExploreSchemeModal } from "./components/ExploreSchemeModal"
 import { AppErrorBoundary } from "../../components/common/AppErrorBoundary"
+
+const ExplorePositionsTab = lazy(() =>
+  import("./components/ExplorePositionsTab").then((m) => ({ default: m.ExplorePositionsTab }))
+)
+const ExploreOrdersTab = lazy(() =>
+  import("./components/ExploreOrdersTab").then((m) => ({ default: m.ExploreOrdersTab }))
+)
+const ExploreWatchlistsTab = lazy(() =>
+  import("./components/ExploreWatchlistsTab").then((m) => ({ default: m.ExploreWatchlistsTab }))
+)
+const ExploreIndexTab = lazy(() =>
+  import("./components/ExploreIndexTab").then((m) => ({ default: m.ExploreIndexTab }))
+)
+const ExploreNewsTab = lazy(() =>
+  import("./components/ExploreNewsTab").then((m) => ({ default: m.ExploreNewsTab }))
+)
+const ExploreSchemeModal = lazy(() =>
+  import("./components/ExploreSchemeModal").then((m) => ({ default: m.ExploreSchemeModal }))
+)
 
 export default function ExplorePage() {
   const navigate = useNavigate()
@@ -54,10 +67,12 @@ export default function ExplorePage() {
   })
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
+    if (typeof window === "undefined") return
+    const timer = window.setTimeout(() => {
       sessionStorage.setItem("wq_explore_search", searchQuery)
       sessionStorage.setItem("wq_explore_tag", selectedTag)
-    }
+    }, 300)
+    return () => window.clearTimeout(timer)
   }, [searchQuery, selectedTag])
   const [hoveredTag, setHoveredTag] = useState<string | null>(null)
   const hoverTimeoutRef = useRef<NodeJS.Timeout | null>(null)
@@ -143,13 +158,15 @@ export default function ExplorePage() {
   const [screenerValuation, setScreenerValuation] = useState("All")
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
+    if (typeof window === "undefined") return
+    const timer = window.setTimeout(() => {
       sessionStorage.setItem("wq_index_search", indexSearchQuery)
       sessionStorage.setItem("wq_index_letter", indexSelectedLetter)
       sessionStorage.setItem("wq_index_sector", indexSelectedSector)
       sessionStorage.setItem("wq_index_sort", indexSortBy)
       sessionStorage.setItem("wq_screener_sector", screenerSector)
-    }
+    }, 300)
+    return () => window.clearTimeout(timer)
   }, [indexSearchQuery, indexSelectedLetter, indexSelectedSector, indexSortBy, screenerSector])
 
   // ── Orders filter state ──────────────────────────────────────────────────
@@ -849,89 +866,103 @@ export default function ExplorePage() {
 
           {/* ─── 2. TAB: POSITIONS (PORTFOLIO HOLDINGS & ALLOCATION VIEW) ────── */}
           {activeNavTab === "positions" && (
-            <ExplorePositionsTab
-              portfolioValue={portfolioValue}
-              totalInvested={totalInvested}
-              unrealizedGain={unrealizedGain}
-              totalReturnPercent={totalReturnPercent}
-              livePositions={livePositions}
-              onOpenDossier={(pos) => {
-                openCompanyProfile({ ticker: pos.ticker })
-              }}
-            />
+            <Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Loading positions…</div>}>
+              <ExplorePositionsTab
+                portfolioValue={portfolioValue}
+                totalInvested={totalInvested}
+                unrealizedGain={unrealizedGain}
+                totalReturnPercent={totalReturnPercent}
+                livePositions={livePositions}
+                onOpenDossier={(pos) => {
+                  openCompanyProfile({ ticker: pos.ticker })
+                }}
+              />
+            </Suspense>
           )}
 
           {/* ─── 3. TAB: ORDERS (CORPORATE SECONDARY ORDER BOOK) ───────────────── */}
           {activeNavTab === "orders" && (
-            <ExploreOrdersTab
-              liveOrders={liveOrders}
-              orderFilter={orderFilter}
-            />
+            <Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Loading orders…</div>}>
+              <ExploreOrdersTab
+                liveOrders={liveOrders}
+                orderFilter={orderFilter}
+              />
+            </Suspense>
           )}
 
           {/* ─── 4 & 5. TABS: MY WATCHLIST & ALL WATCHLIST ───────────────────── */}
           {(activeNavTab === "my_watchlist" || activeNavTab === "all_watchlist") && (
-            <ExploreWatchlistsTab
-              activeNavTab={activeNavTab}
-              allCompanies={allCompanies}
-              onOpenDossier={openCompanyProfile}
-            />
+            <Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Loading watchlist…</div>}>
+              <ExploreWatchlistsTab
+                activeNavTab={activeNavTab}
+                allCompanies={allCompanies}
+                onOpenDossier={openCompanyProfile}
+              />
+            </Suspense>
           )}
 
           {/* ─── 5.5. TAB: INDEX (OPERATING COMPANIES DIRECTORY ONLY) ────────── */}
           {activeNavTab === "index" && (
-            <ExploreIndexTab
-              allCompanies={allCompanies}
-              filteredCompaniesIndex={filteredCompaniesIndex}
-              totalRegisteredCount={backendOverview?.totalRegisteredCompanies || allCompanies.length || 0}
-              aggregateValuation={backendOverview?.aggregateValuation}
-              legalEntitiesRatio={backendOverview?.legalEntitiesRatio}
-              averageTrustScore={backendOverview?.averageTrustScore}
-              indexSearchQuery={indexSearchQuery}
-              setIndexSearchQuery={setIndexSearchQuery}
-              indexSortBy={indexSortBy}
-              setIndexSortBy={setIndexSortBy}
-              indexViewMode={indexViewMode}
-              setIndexViewMode={setIndexViewMode}
-              indexSelectedLetter={indexSelectedLetter}
-              setIndexSelectedLetter={setIndexSelectedLetter}
-              indexSelectedSector={indexSelectedSector}
-              setIndexSelectedSector={setIndexSelectedSector}
-              alphabetLetters={alphabetLetters}
-              indexSectorList={indexSectorList}
-              onSelectCompany={openCompanyProfile}
-            />
+            <Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Loading index…</div>}>
+              <ExploreIndexTab
+                allCompanies={allCompanies}
+                filteredCompaniesIndex={filteredCompaniesIndex}
+                totalRegisteredCount={backendOverview?.totalRegisteredCompanies || allCompanies.length || 0}
+                aggregateValuation={backendOverview?.aggregateValuation}
+                legalEntitiesRatio={backendOverview?.legalEntitiesRatio}
+                averageTrustScore={backendOverview?.averageTrustScore}
+                indexSearchQuery={indexSearchQuery}
+                setIndexSearchQuery={setIndexSearchQuery}
+                indexSortBy={indexSortBy}
+                setIndexSortBy={setIndexSortBy}
+                indexViewMode={indexViewMode}
+                setIndexViewMode={setIndexViewMode}
+                indexSelectedLetter={indexSelectedLetter}
+                setIndexSelectedLetter={setIndexSelectedLetter}
+                indexSelectedSector={indexSelectedSector}
+                setIndexSelectedSector={setIndexSelectedSector}
+                alphabetLetters={alphabetLetters}
+                indexSectorList={indexSectorList}
+                onSelectCompany={openCompanyProfile}
+              />
+            </Suspense>
           )}
 
           {/* ─── 6. TAB: NEWS & NOTIFICATIONS (INVESTED COMPANIES ONLY) ──────── */}
           {activeNavTab === "news" && (
-            <ExploreNewsTab
-              liveHoldingsNews={liveHoldingsNews}
-              liveHoldingsNotifications={liveHoldingsNotifications}
-              newsCompanyFilter={newsCompanyFilter}
-              setNewsCompanyFilter={setNewsCompanyFilter}
-              newsTypeFilter={newsTypeFilter}
-              setNewsTypeFilter={setNewsTypeFilter}
-              newsSearchInput={newsSearchInput}
-              setNewsSearchInput={setNewsSearchInput}
-              onToast={triggerToast}
-            />
+            <Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">Loading news…</div>}>
+              <ExploreNewsTab
+                liveHoldingsNews={liveHoldingsNews}
+                liveHoldingsNotifications={liveHoldingsNotifications}
+                newsCompanyFilter={newsCompanyFilter}
+                setNewsCompanyFilter={setNewsCompanyFilter}
+                newsTypeFilter={newsTypeFilter}
+                setNewsTypeFilter={setNewsTypeFilter}
+                newsSearchInput={newsSearchInput}
+                setNewsSearchInput={setNewsSearchInput}
+                onToast={triggerToast}
+              />
+            </Suspense>
           )}
         </AppErrorBoundary>
 
         {/* ─── Mutual Investment Scheme Factsheet Modal ───────────────────── */}
-        <ExploreSchemeModal
-          selectedSchemeDetail={selectedSchemeDetail}
-          onClose={() => setSelectedSchemeDetail(null)}
-          onParticipate={(scheme) => {
-            if (isGuest) {
-              navigate("/login")
-              return
-            }
-            setSelectedSchemeDetail(null)
-            triggerToast(`Allocation order initiated for ${scheme.name} (${scheme.code}). Statutory escrow contract created.`)
-          }}
-        />
+        {selectedSchemeDetail && (
+          <Suspense fallback={null}>
+            <ExploreSchemeModal
+              selectedSchemeDetail={selectedSchemeDetail}
+              onClose={() => setSelectedSchemeDetail(null)}
+              onParticipate={(scheme) => {
+                if (isGuest) {
+                  navigate("/login")
+                  return
+                }
+                setSelectedSchemeDetail(null)
+                triggerToast(`Allocation order initiated for ${scheme.name} (${scheme.code}). Statutory escrow contract created.`)
+              }}
+            />
+          </Suspense>
+        )}
 
         {/* ─── Global Feedback Toast ───────────────────────────────────────── */}
         {toastMessage && (

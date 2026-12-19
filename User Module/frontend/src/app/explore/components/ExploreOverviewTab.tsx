@@ -1,4 +1,4 @@
-import React, { useRef } from "react"
+import React, { useMemo, useRef } from "react"
 import { Link } from "react-router"
 import {
   Eye,
@@ -63,7 +63,7 @@ export interface ExploreOverviewTabProps {
   entityLabel?: string
 }
 
-export function ExploreOverviewTab({
+export const ExploreOverviewTab = React.memo(function ExploreOverviewTab({
   liveRecentlyViewed,
   liveMostInvested,
   liveTopGainers,
@@ -104,6 +104,14 @@ export function ExploreOverviewTab({
   const isVentures = baseRoute === "/ventures" || entityLabel?.toLowerCase().includes("venture")
   const currentEntityLabel = entityLabel || (isVentures ? "Ventures" : "Companies")
   const entityLower = currentEntityLabel.toLowerCase()
+
+  const companyByTicker = useMemo(() => {
+    const map = new Map<string, any>()
+    for (const c of allCompanies) {
+      if (c?.ticker) map.set(c.ticker.toUpperCase(), c)
+    }
+    return map
+  }, [allCompanies])
 
   // Sliced to exactly 5 for all category cards to guarantee a clean single 5-column row
   const displayedMostInvested = liveMostInvested.slice(0, 5)
@@ -163,7 +171,7 @@ export function ExploreOverviewTab({
                       key={comp.id}
                       type="button"
                       onClick={() => {
-                        const profile = allCompanies.find((c) => (c.ticker || "").toUpperCase() === (comp.ticker || "").toUpperCase()) || comp
+                        const profile = companyByTicker.get((comp.ticker || "").toUpperCase()) || comp
                         onSelectCompany(profile)
                       }}
                       className={`flex-col items-center justify-center p-2 rounded-xl hover:bg-slate-100/80 dark:hover:bg-zinc-800/60 border border-transparent hover:border-slate-200/80 dark:hover:border-zinc-700/50 transition-all text-center group cursor-pointer w-full ${
@@ -229,7 +237,7 @@ export function ExploreOverviewTab({
                     key={comp.id}
                     type="button"
                     onClick={() => {
-                      const profile = allCompanies.find((c) => c.ticker === comp.ticker) || (allCompanies[0] || null)
+                      const profile = companyByTicker.get((comp.ticker || "").toUpperCase()) || (allCompanies[0] || null)
                       onSelectCompany(profile)
                     }}
                     className="flex flex-col items-center justify-center p-1.5 sm:p-2 rounded-xl hover:bg-slate-100/80 dark:hover:bg-zinc-800/60 border border-transparent hover:border-slate-200/80 dark:hover:border-zinc-700/50 transition-all text-center group cursor-pointer w-full min-w-0 min-h-[120px]"
@@ -302,7 +310,7 @@ export function ExploreOverviewTab({
                     key={comp.id}
                     type="button"
                     onClick={() => {
-                      const profile = allCompanies.find((c) => c.ticker === comp.ticker) || (allCompanies[0] || null)
+                      const profile = companyByTicker.get((comp.ticker || "").toUpperCase()) || (allCompanies[0] || null)
                       onSelectCompany(profile)
                     }}
                     className="flex flex-col items-center justify-center p-1.5 sm:p-2 rounded-xl hover:bg-slate-100/80 dark:hover:bg-zinc-800/60 border border-transparent hover:border-slate-200/80 dark:hover:border-zinc-700/50 transition-all text-center group cursor-pointer w-full min-w-0 min-h-[120px]"
@@ -419,7 +427,7 @@ export function ExploreOverviewTab({
                         key={comp.id}
                         type="button"
                         onClick={() => {
-                          const profile = allCompanies.find((c) => c.ticker === comp.ticker) || (allCompanies[0] || null)
+                          const profile = companyByTicker.get((comp.ticker || "").toUpperCase()) || (allCompanies[0] || null)
                           onSelectCompany(profile)
                         }}
                         className="flex flex-col items-center justify-center p-1.5 sm:p-2 rounded-xl hover:bg-slate-100/80 dark:hover:bg-zinc-800/60 border border-transparent hover:border-slate-200/80 dark:hover:border-zinc-700/50 transition-all text-center group cursor-pointer w-full min-w-0 min-h-[120px]"
@@ -492,7 +500,7 @@ export function ExploreOverviewTab({
                         key={comp.id}
                         type="button"
                         onClick={() => {
-                          const profile = allCompanies.find((c) => c.ticker === comp.ticker) || (allCompanies[0] || null)
+                          const profile = companyByTicker.get((comp.ticker || "").toUpperCase()) || (allCompanies[0] || null)
                           onSelectCompany(profile)
                         }}
                         className="flex flex-col items-center justify-center p-1.5 sm:p-2 rounded-xl hover:bg-slate-100/80 dark:hover:bg-zinc-800/60 border border-transparent hover:border-slate-200/80 dark:hover:border-zinc-700/50 transition-all text-center group cursor-pointer w-full min-w-0 min-h-[120px]"
@@ -562,7 +570,7 @@ export function ExploreOverviewTab({
                         key={comp.id}
                         type="button"
                         onClick={() => {
-                          const profile = allCompanies.find((c) => c.ticker === comp.ticker) || (allCompanies[0] || null)
+                          const profile = companyByTicker.get((comp.ticker || "").toUpperCase()) || (allCompanies[0] || null)
                           onSelectCompany(profile)
                         }}
                         className="flex flex-col items-center justify-center p-1.5 sm:p-2 rounded-xl hover:bg-slate-100/80 dark:hover:bg-zinc-800/60 border border-transparent hover:border-slate-200/80 dark:hover:border-zinc-700/50 transition-all text-center group cursor-pointer w-full min-w-0 min-h-[120px]"
@@ -632,7 +640,7 @@ export function ExploreOverviewTab({
                         key={comp.id}
                         type="button"
                         onClick={() => {
-                          const profile = allCompanies.find((c) => c.ticker === comp.ticker) || (allCompanies[0] || null)
+                          const profile = companyByTicker.get((comp.ticker || "").toUpperCase()) || (allCompanies[0] || null)
                           onSelectCompany(profile)
                         }}
                         className="flex flex-col items-center justify-center p-1.5 sm:p-2 rounded-xl hover:bg-slate-100/80 dark:hover:bg-zinc-800/60 border border-transparent hover:border-slate-200/80 dark:hover:border-zinc-700/50 transition-all text-center group cursor-pointer w-full min-w-0 min-h-[120px]"
@@ -1058,7 +1066,7 @@ export function ExploreOverviewTab({
                   <button
                     type="button"
                     onClick={() => {
-                      const profile = allCompanies.find((c) => c.ticker === comp.ticker) || {
+                      const profile = companyByTicker.get((comp.ticker || "").toUpperCase()) || {
                         id: comp.id,
                         name: comp.name,
                         ticker: comp.ticker,
@@ -1200,7 +1208,7 @@ export function ExploreOverviewTab({
                     <button
                       type="button"
                       onClick={() => {
-                        const profile = allCompanies.find((c) => c.ticker === rec.ticker) || {
+                        const profile = companyByTicker.get((rec.ticker || "").toUpperCase()) || {
                           id: rec.id,
                           name: rec.name,
                           ticker: rec.ticker,
@@ -1354,4 +1362,4 @@ export function ExploreOverviewTab({
       </div>
     </>
   )
-}
+})

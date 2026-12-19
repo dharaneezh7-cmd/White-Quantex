@@ -376,8 +376,8 @@ router.post("/:id/messages", requireAuth, async (req, res) => {
     }
 
     const { content, mediaUrl } = req.body
-    if (!content || !content.trim()) {
-      return res.status(400).json({ success: false, message: "Message content cannot be empty" })
+    if ((!content || !content.trim()) && (!mediaUrl || !mediaUrl.trim())) {
+      return res.status(400).json({ success: false, message: "Message content or attachment is required" })
     }
 
     const user = req.user
@@ -405,7 +405,7 @@ router.post("/:id/messages", requireAuth, async (req, res) => {
       senderName,
       senderUsername,
       senderAvatarUrl,
-      content: sanitizeHtml(content.trim()),
+      content: content ? sanitizeHtml(content.trim()) : "",
       mediaUrl: mediaUrl ? mediaUrl.trim() : "",
     })
 

@@ -1,6 +1,6 @@
 import React from "react"
 import { useNavigate, useLocation } from "react-router"
-import { Home, Users, Compass, ArrowRightLeft, PlusSquare, TrendingUp, Briefcase, Wallet } from "lucide-react"
+import { Home, Users, Compass, ArrowRightLeft, Menu, TrendingUp, Briefcase, Wallet } from "lucide-react"
 import { useSectionControlStore } from "../../stores/section-control-store"
 
 export function BottomNavigation() {
@@ -28,12 +28,8 @@ export function BottomNavigation() {
     }
   }
 
-  const handleCreatePost = () => {
-    if (window.location.pathname.startsWith("/community")) {
-      window.dispatchEvent(new CustomEvent("open-create-post-modal"))
-    } else {
-      navigate("/community?create=true")
-    }
+  const handleToggleMobileMenu = () => {
+    window.dispatchEvent(new CustomEvent("toggle-community-mobile-menu"))
   }
 
   return (
@@ -85,13 +81,13 @@ export function BottomNavigation() {
                 <span className="text-[10px] font-bold">Network</span>
               </button>
 
-              {/* 5. Create Post Option */}
+              {/* 5. Menu Drawer Toggle */}
               <button
-                onClick={handleCreatePost}
+                onClick={handleToggleMobileMenu}
                 className="flex flex-col items-center justify-center gap-0.5 py-1 text-slate-600 dark:text-slate-400 hover:text-emerald-500 dark:hover:text-emerald-400 transition-colors cursor-pointer active:scale-95 px-2"
               >
-                <PlusSquare className="h-5 w-5 text-slate-700 dark:text-white" />
-                <span className="text-[10px] font-bold">Post</span>
+                <Menu className="h-5 w-5 text-slate-700 dark:text-white" />
+                <span className="text-[10px] font-bold">Menu</span>
               </button>
             </div>
           </>

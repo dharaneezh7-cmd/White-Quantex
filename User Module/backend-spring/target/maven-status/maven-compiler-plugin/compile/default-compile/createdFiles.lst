@@ -2,6 +2,7 @@ com\whitequantex\market\dto\MarketHistoryResponseDto.class
 com\whitequantex\market\entity\PriceAlertEntity.class
 com\whitequantex\auth\dto\UpdateProfileRequest.class
 com\whitequantex\market\repository\MarketDataIngestionLogRepository.class
+com\whitequantex\users\service\UserRoleSyncService.class
 com\whitequantex\explore\dto\CreateOrderRequest.class
 com\whitequantex\market\service\LiveStockMarketService$CandleResult.class
 com\whitequantex\auth\entity\UserSessionEntity$UserSessionEntityBuilder.class

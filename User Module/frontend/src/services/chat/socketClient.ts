@@ -59,12 +59,16 @@ export function getSocket(wqUserId?: string, username?: string): Socket {
 
   const backendUrl =
     import.meta.env.VITE_NODE_URL ||
-    (typeof window !== "undefined" ? window.location.origin : "http://localhost:3001")
+    (typeof window !== "undefined" &&
+    window.location.hostname !== "localhost" &&
+    window.location.hostname !== "127.0.0.1"
+      ? window.location.origin
+      : "http://localhost:3001")
   connectedUserId = effectiveUserId
   updateStatus("connecting")
 
   socketInstance = io(backendUrl, {
-    transports: ["websocket", "polling"],
+    transports: ["polling", "websocket"],
     auth: {
       wqUserId: effectiveUserId,
       username: effectiveUsername || "member",

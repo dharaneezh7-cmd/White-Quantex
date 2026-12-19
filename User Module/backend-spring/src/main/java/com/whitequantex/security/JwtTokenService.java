@@ -17,18 +17,21 @@ import java.util.UUID;
 @Slf4j
 public class JwtTokenService {
 
+    private static final int MIN_KEY_BYTES = 32;
+
     private final SecretKey key;
     private final long expirationMs;
 
     public JwtTokenService(
-            @Value("${app.jwt.secret:8Zz5twkAG57M61Jg6oTz8pX3sM4vP6wY8z0aB2cD4eF6gH8iJ0kL2mN4oP6qR8sT}") String secret,
-            @Value("${app.jwt.expiration:604800000}") long expirationMs
+            @Value("${app.jwt.secret}") String secret,
+            @Value("${app.jwt.expiration:86400000}") long expirationMs
     ) {
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("JWT secret (app.jwt.secret / JWT_SECRET) must be configured.");
+        }
         byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
-        if (keyBytes.length < 32) {
-            byte[] padded = new byte[32];
-            System.arraycopy(keyBytes, 0, padded, 0, keyBytes.length);
-            keyBytes = padded;
+        if (keyBytes.length < MIN_KEY_BYTES) {
+            throw new IllegalStateException("JWT secret must be at least " + MIN_KEY_BYTES + " bytes for HS256.");
         }
         this.key = Keys.hmacShaKeyFor(keyBytes);
         this.expirationMs = expirationMs;

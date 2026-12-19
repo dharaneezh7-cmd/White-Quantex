@@ -56,6 +56,7 @@ export function MessagePushListener() {
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const permissionRequestedRef = useRef(false)
+  const lastNotifiedIdRef = useRef<string | null>(null)
   const locationRef = useRef(location)
   locationRef.current = location
 
@@ -133,6 +134,10 @@ export function MessagePushListener() {
         activeConvId === conversationId &&
         !document.hidden
 
+      const msgId = String(msg.id ?? "")
+      if (msgId && lastNotifiedIdRef.current === msgId) return
+      if (msgId) lastNotifiedIdRef.current = msgId
+
       if (isViewingConversation) return
 
       playNotificationChime()
@@ -172,10 +177,12 @@ export function MessagePushListener() {
     }
 
     socket.on("new_message", handleNewMessage)
+    socket.on("message:new", handleNewMessage)
 
     return () => {
       socket.off("connect", joinUserRoom)
       socket.off("new_message", handleNewMessage)
+      socket.off("message:new", handleNewMessage)
       if (dismissTimerRef.current) {
         clearTimeout(dismissTimerRef.current)
       }

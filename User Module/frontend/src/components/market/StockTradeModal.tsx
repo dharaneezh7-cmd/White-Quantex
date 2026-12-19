@@ -280,6 +280,7 @@ export function StockTradeModal({
       queryClient.invalidateQueries({ queryKey: ["user-holdings"] })
       queryClient.invalidateQueries({ queryKey: ["node-trading-wallet"] })
       queryClient.invalidateQueries({ queryKey: ["node-trading-orders"] })
+      useAuthStore.getState().fetchUser()
       onTradeSuccess(
         res.data?.message ||
           `${side === "BUY" ? "Bought" : "Sold"} ${parsedQty} shares of ${quote?.symbol || symbol}`

@@ -21,6 +21,7 @@ public class UpdateProfileRequest {
     private String username;
     private String headline;
     private String bio;
+    private String specializations;
     private String location;
     private String website;
     private String linkedinUrl;

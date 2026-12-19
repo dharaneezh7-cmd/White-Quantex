@@ -159,7 +159,7 @@ export const Navbar = React.memo(function Navbar() {
             variant="ghost"
             size="sm"
             onClick={() => navigate("/messages")}
-            className="hidden h-9 w-9 px-0 text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 sm:flex relative"
+            className="flex h-9 w-9 px-0 text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 relative"
             title="Encrypted Messages"
           >
             <MessageSquare className="h-4 w-4" />
@@ -171,36 +171,10 @@ export const Navbar = React.memo(function Navbar() {
             variant="ghost"
             size="sm"
             onClick={() => navigate("/notifications")}
-            className="hidden h-9 w-9 px-0 text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 sm:flex relative"
+            className="flex h-9 w-9 px-0 text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 relative"
           >
             <Bell className="h-4 w-4" />
             <span className="sr-only">Notifications</span>
-          </Button>
-
-          {/* Theme Toggle */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={toggleTheme}
-            className="h-9 w-9 px-0 text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 relative overflow-hidden transition-transform active:scale-90"
-          >
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={theme}
-                initial={{ y: -16, opacity: 0, rotate: -90, scale: 0.5 }}
-                animate={{ y: 0, opacity: 1, rotate: 0, scale: 1 }}
-                exit={{ y: 16, opacity: 0, rotate: 90, scale: 0.5 }}
-                transition={{ duration: 0.2, ease: "easeOut" }}
-                className="flex items-center justify-center"
-              >
-                {theme === "dark" ? (
-                  <Sun className="h-4 w-4 text-amber-400" />
-                ) : (
-                  <Moon className="h-4 w-4 text-slate-700 dark:text-slate-300" />
-                )}
-              </motion.div>
-            </AnimatePresence>
-            <span className="sr-only">Toggle theme</span>
           </Button>
 
           {/* Auth Actions (Profile on mobile & desktop) */}
@@ -321,6 +295,23 @@ export const Navbar = React.memo(function Navbar() {
                   <DropdownMenuSeparator className="bg-slate-100 dark:bg-slate-800" />
 
                   <DropdownMenuItem
+                    onClick={toggleTheme}
+                    className="flex items-center gap-2 text-slate-600 hover:text-slate-900 focus:text-slate-900 dark:text-slate-300 dark:hover:text-white dark:focus:text-white cursor-pointer"
+                  >
+                    {theme === "dark" ? (
+                      <>
+                        <Sun className="h-4 w-4 text-amber-400" />
+                        <span>Light Mode</span>
+                      </>
+                    ) : (
+                      <>
+                        <Moon className="h-4 w-4 text-slate-700 dark:text-slate-300" />
+                        <span>Dark Mode</span>
+                      </>
+                    )}
+                  </DropdownMenuItem>
+
+                  <DropdownMenuItem
                     onClick={handleSignOut}
                     className="text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400 flex items-center gap-2 cursor-pointer"
                   >
@@ -352,20 +343,6 @@ export const Navbar = React.memo(function Navbar() {
               </>
             )}
           </div>
-
-          {/* Community Mobile Menu Toggle */}
-          {location.pathname.startsWith("/community") && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => window.dispatchEvent(new CustomEvent("toggle-community-mobile-menu"))}
-              className="md:hidden h-9 w-9 px-0 text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800"
-              aria-label="Toggle community menu"
-            >
-              <Menu className="h-5 w-5" />
-              <span className="sr-only">Toggle community menu</span>
-            </Button>
-          )}
         </div>
       </nav>
     </header>

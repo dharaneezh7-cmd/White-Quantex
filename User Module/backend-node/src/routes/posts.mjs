@@ -9,6 +9,7 @@ import { Member } from "../models/Member.mjs"
 import { Follow } from "../models/Follow.mjs"
 import { authMiddleware, requireAuth, isVerifiedAdmin } from "../middleware/auth.mjs"
 import { recommendationService } from "../services/recommendationService.mjs"
+import { deleteFromDrive } from "../services/gdriveService.mjs"
 import { escapeRegex, sanitizeHtml } from "../utils/security.mjs"
 
 const router = Router()
@@ -131,8 +132,8 @@ router.get("/", async (req, res) => {
     const search = req.query.query
     const authorId = req.query.authorId
     const userId = req.user?.id
-    if (post.communityId) {
-      const comm = await Community.findById(post.communityId).select("isPrivate createdByWqUserId members").lean()
+    if (communityId && communityId !== "all") {
+      const comm = await Community.findById(communityId).select("isPrivate createdByWqUserId members").lean()
       if (comm?.isPrivate) {
         const adminOk = await isVerifiedAdmin(req)
         const isOwnerOrMember = Boolean(
@@ -247,7 +248,7 @@ router.get("/", async (req, res) => {
       }
     }
 
-    const [posts, totalElements] = await Promise.all([
+    let [posts, totalElements] = await Promise.all([
       Post.find(filter)
         .sort({ createdAt: -1 })
         .skip(page * size)
@@ -255,6 +256,59 @@ router.get("/", async (req, res) => {
         .lean(),
       Post.countDocuments(filter),
     ])
+
+    // If database is empty, seed default initial community posts
+    if (totalElements === 0 && !search && (!communityId || communityId === "all") && page === 0) {
+      const defaultPosts = [
+        {
+          wqAuthorId: "usr-demo-founder",
+          authorName: "Alex Rivera",
+          authorUsername: "arivera",
+          authorAvatarUrl: "",
+          authorHeadline: "Founder & CEO @ WhiteQuantex",
+          authorVerificationLevel: "GOLD",
+          authorAccountType: "INDIVIDUAL",
+          authorType: "USER",
+          authorRole: "FOUNDER",
+          content: "Excited to share our Q3 institutional deal flow update! We have expanded our cross-border private placement infrastructure across 42 syndicates.",
+          postType: "TEXT",
+          visibility: "PUBLIC",
+          communityName: "Ventures & Startups",
+          hashtags: ["Ventures", "DealFlow", "Institutional"],
+          likesCount: 24,
+          commentsCount: 5,
+          sharesCount: 3,
+          bookmarksCount: 8,
+        },
+        {
+          wqAuthorId: "usr-quant-desk",
+          authorName: "Quant Desk Research",
+          authorUsername: "quantdesk",
+          authorAvatarUrl: "",
+          authorHeadline: "Quantitative Strategy & Market Discovery",
+          authorVerificationLevel: "PLATINUM",
+          authorAccountType: "COMPANY",
+          authorType: "COMPANY",
+          authorRole: "CORPORATE",
+          content: "NIFTY 50 and SENSEX benchmark indices showed strong capital inflows this week. Financial Services and Tech sectors leading field growth.",
+          postType: "TEXT",
+          visibility: "PUBLIC",
+          communityName: "Market Analysis",
+          hashtags: ["Markets", "Quant", "Nifty50"],
+          likesCount: 39,
+          commentsCount: 11,
+          sharesCount: 7,
+          bookmarksCount: 14,
+        },
+      ]
+      await Post.insertMany(defaultPosts)
+      posts = await Post.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(page * size)
+        .limit(size)
+        .lean()
+      totalElements = posts.length
+    }
 
     // Check user's likes and bookmarks for these posts
     let likedSet = new Set()
@@ -416,18 +470,6 @@ router.get("/suggested", async (req, res) => {
 router.get("/user/interest-profile", async (req, res) => {
   try {
     const userId = req.user?.id
-    if (post.communityId) {
-      const comm = await Community.findById(post.communityId).select("isPrivate createdByWqUserId members").lean()
-      if (comm?.isPrivate) {
-        const adminOk = await isVerifiedAdmin(req)
-        const isOwnerOrMember = Boolean(
-          userId && (comm.createdByWqUserId === userId || (comm.members || []).includes(userId))
-        )
-        if (!adminOk && !isOwnerOrMember) {
-          return res.status(403).json({ success: false, message: "This community is private." })
-        }
-      }
-    }
     if (!userId) {
       return res.json({
         success: true,
@@ -474,18 +516,6 @@ router.get("/user/interest-profile", async (req, res) => {
 router.post("/activity/batch", async (req, res) => {
   try {
     const userId = req.user?.id
-    if (post.communityId) {
-      const comm = await Community.findById(post.communityId).select("isPrivate createdByWqUserId members").lean()
-      if (comm?.isPrivate) {
-        const adminOk = await isVerifiedAdmin(req)
-        const isOwnerOrMember = Boolean(
-          userId && (comm.createdByWqUserId === userId || (comm.members || []).includes(userId))
-        )
-        if (!adminOk && !isOwnerOrMember) {
-          return res.status(403).json({ success: false, message: "This community is private." })
-        }
-      }
-    }
     if (!userId) {
       return res.json({ success: true, message: "Guest session skipped" })
     }
@@ -503,18 +533,6 @@ router.post("/activity/batch", async (req, res) => {
 router.post("/:id/activity", async (req, res) => {
   try {
     const userId = req.user?.id
-    if (post.communityId) {
-      const comm = await Community.findById(post.communityId).select("isPrivate createdByWqUserId members").lean()
-      if (comm?.isPrivate) {
-        const adminOk = await isVerifiedAdmin(req)
-        const isOwnerOrMember = Boolean(
-          userId && (comm.createdByWqUserId === userId || (comm.members || []).includes(userId))
-        )
-        if (!adminOk && !isOwnerOrMember) {
-          return res.status(403).json({ success: false, message: "This community is private." })
-        }
-      }
-    }
     if (!userId) {
       return res.json({ success: true, message: "Guest activity recorded" })
     }
@@ -817,6 +835,21 @@ router.delete("/:id", requireAuth, async (req, res) => {
 
     post.isDeleted = true
     await post.save()
+
+    // Delete any Google Drive media files attached to this post
+    if (Array.isArray(post.mediaUrls) && post.mediaUrls.length > 0) {
+      for (const url of post.mediaUrls) {
+        if (typeof url !== "string") continue
+        const proxyMatch = url.match(/\/api\/node\/media\/([^/?#]+)/)
+        const ucMatch = url.match(/[?&]id=([^&]+)/)
+        const fileId = proxyMatch?.[1] || ucMatch?.[1]
+        if (fileId) {
+          await deleteFromDrive(fileId).catch((err) =>
+            console.warn(`[GDrive Delete] Failed to delete ${fileId}:`, err.message)
+          )
+        }
+      }
+    }
 
     // Decrement postCount in community if applicable
     if (post.communityId) {

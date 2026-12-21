@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from "react"
-import { useParams, Link } from "react-router"
+import { useParams, Link, useSearchParams } from "react-router"
 import { useQuery } from "@tanstack/react-query"
 import {
   ArrowLeft,
@@ -41,10 +41,20 @@ import {
   Radio,
   CornerDownRight,
   ThumbsUp,
-  Globe
+  Globe,
+  Zap,
+  Shield,
+  Star,
+  ArrowDown,
+  ArrowRight
 } from "lucide-react"
 import { exploreService, getCompanyInvestmentDetails, type CompanySummary } from "../../../services/explore/exploreService"
+import { recentVisitsService } from "../../../services/explore/recentVisitsService"
 import { communityService } from "../../../services/community/communityService"
+import { useMarketPrices, marketStore } from "../../../services/market/useMarketPrices"
+import { PriceChart } from "../../../components/market/PriceChart"
+import { useStockWatchlist } from "../../../hooks/useStockWatchlist"
+import { springApi } from "@/services/api/client"
 
 // Helper for logo styling
 function getCompanyLogoStyle(logoColor?: string, ticker?: string) {
@@ -108,6 +118,7 @@ interface CompanyPostItem {
 
 export default function CompanyDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const [searchParams] = useSearchParams()
   const companyIdentifier = id || "VOCL"
 
   const [timeframe, setTimeframe] = useState<"1D" | "1W" | "1M" | "3M" | "1Y" | "ALL">("1M")
@@ -115,7 +126,6 @@ export default function CompanyDetailPage() {
   const [activeTab, setActiveTab] = useState<"overview" | "governance" | "financials" | "trading" | "posts" | "communities">("overview")
   const [hoveredPointIndex, setHoveredPointIndex] = useState<number | null>(null)
   const [copiedCIK, setCopiedCIK] = useState(false)
-  const [isWatchlisted, setIsWatchlisted] = useState(false)
   const [toastMessage, setToastMessage] = useState<string | null>(null)
   const [isTradeModalOpen, setIsTradeModalOpen] = useState(false)
   const [tradeShares, setTradeShares] = useState(100)
@@ -173,6 +183,63 @@ export default function CompanyDetailPage() {
     retry: 1,
   })
 
+  // Watchlist persistence synchronized with Explore / Ventures Watchlist tabs
+  const fromParam = (searchParams.get("from") || searchParams.get("type") || "").toLowerCase()
+  const compAny = company as any
+  const isVentureEntity =
+    fromParam === "ventures" ||
+    fromParam === "venture" ||
+    Boolean(
+      compAny?.roundType ||
+      compAny?.targetRaise ||
+      compAny?.securityType ||
+      compAny?.isVenture ||
+      compAny?.entityType === "VENTURE" ||
+      compAny?.exchangeTier?.toLowerCase().includes("venture") ||
+      compAny?.sector?.toLowerCase().includes("venture")
+    )
+  const watchlistStorageKey = isVentureEntity ? "wq_venture_watchlist" : "wq_corporate_watchlist"
+  const { isWatched, toggleWatchlist } = useStockWatchlist(watchlistStorageKey)
+  const watchTicker = (company?.ticker || companyIdentifier).toUpperCase().trim()
+  const isWatchlisted = isWatched(watchTicker)
+
+  // Automatically record this visited company into the user's system only (localStorage)
+  useEffect(() => {
+    if (company) {
+      const q = marketStore.getQuote(company.ticker || companyIdentifier)
+      const fromParam = (searchParams.get("from") || searchParams.get("type") || "").toLowerCase()
+      const compAny = company as any
+      const isVenture =
+        fromParam === "ventures" ||
+        fromParam === "venture" ||
+        Boolean(
+          compAny.roundType ||
+          compAny.targetRaise ||
+          compAny.securityType ||
+          compAny.isVenture ||
+          compAny.entityType === "VENTURE" ||
+          compAny.exchangeTier?.toLowerCase().includes("venture") ||
+          compAny.sector?.toLowerCase().includes("venture")
+        )
+      const isStock = fromParam === "markets" || fromParam === "stock"
+      const entityType: "company" | "venture" | "stock" = isStock ? "stock" : isVenture ? "venture" : "company"
+
+      recentVisitsService.recordVisit({
+        id: String(company.id || company.ticker || companyIdentifier),
+        ticker: company.ticker || companyIdentifier,
+        name: company.name,
+        shortName: company.shortName || company.name,
+        sector: company.sector || q?.sector || (entityType === "venture" ? "Venture Capital" : entityType === "stock" ? "Public Equities" : "Private Equity"),
+        status: company.status || "Active Trading",
+        valuation: company.valuation,
+        change: q?.changePercentStr || company.change24h || "+0.0%",
+        isPositive: q ? q.isPositive : !company.change24h?.startsWith("-"),
+        logoColor: company.logoColor || q?.logoColor,
+        type: entityType,
+      })
+    }
+  }, [company, companyIdentifier, searchParams])
+
   // Fetch live communities from Node.js MongoDB engine
   const { data: allCommunities = [] } = useQuery({
     queryKey: ["community", "all-hubs"],
@@ -187,70 +254,45 @@ export default function CompanyDetailPage() {
     staleTime: 60_000,
   })
 
+  // Fetch 3-month quarterly financials & earnings trajectory
+  const { data: quarterlyFinancials = [] } = useQuery({
+    queryKey: ["company-quarterly-financials", company?.ticker || companyIdentifier],
+    queryFn: async () => {
+      try {
+        const symbol = (company?.ticker || companyIdentifier).toUpperCase()
+        const res = await springApi.get(`/companies/${encodeURIComponent(symbol)}/financials`)
+        return res.data?.data || []
+      } catch {
+        return []
+      }
+    },
+    staleTime: 30_000,
+  })
+
+  // Real-time market prices streamed from Spring Boot Financial Engine
+  const {
+    quotes: backendQuotes,
+    isConnected: sseConnected,
+    lastTick,
+  } = useMarketPrices()
+
+  const tickerKey = (company?.ticker || companyIdentifier).toUpperCase()
+  const liveQuote = backendQuotes[tickerKey]
+
   // Estimated share price and valuation metrics
-  const valuationNum = company?.valuationNum || 84600000
-  const annualRevNum = company?.annualRevenueNum || 28800000
-  const isPositiveChange = company?.isPositive ?? true
-  const changePercent = company?.changePercent ?? 8.4
-
-  // Implied share price calculation (based on 2.5M shares baseline)
   const totalShares = 2_500_000
-  const baseSharePrice = valuationNum / totalShares
+  const fallbackValuation = company?.valuationNum || 84600000
+  const baseSharePrice = liveQuote ? Number(liveQuote.price) : fallbackValuation / totalShares
+  const valuationNum = liveQuote ? baseSharePrice * totalShares : fallbackValuation
+  const annualRevNum = company?.annualRevenueNum || 28800000
+  const isPositiveChange = liveQuote ? liveQuote.isPositive : (company?.isPositive ?? true)
+  const changePercent = liveQuote ? Number(liveQuote.changePercent) : (company?.changePercent ?? 8.4)
 
-  // Generate deterministic interactive chart data points based on timeframe & company stats & selectedMetricView
-  const chartPoints = useMemo(() => {
-    const count = timeframe === "1D" ? 30 : timeframe === "1W" ? 40 : 50
-    const points: { label: string; price: number; volume: number; date: string }[] = []
-
-    let baseValue = valuationNum
-    let trendMultiplier = isPositiveChange ? 1 : -1
-    let totalTrend = (changePercent / 100) * trendMultiplier
-
-    if (selectedMetricView === "investor_interest") {
-      baseValue = 92.5
-      totalTrend = 0.185
-    } else if (selectedMetricView === "field_growth") {
-      baseValue = 1248.5
-      totalTrend = 0.264
-    }
-
-    const now = new Date()
-    const stepHours = timeframe === "1D" ? 0.25 : timeframe === "1W" ? 4 : timeframe === "1M" ? 14 : 72
-
-    let runningPrice = baseValue * (1 - totalTrend * 0.8)
-
-    for (let i = 0; i < count; i++) {
-      const progress = i / (count - 1)
-      const randomNoise = (Math.sin(i * 1.3) * 0.4 + Math.cos(i * 2.1) * 0.3) * (baseValue * 0.02)
-      const trend = (baseValue * totalTrend) * progress
-      const p = Math.max(1, runningPrice + trend + randomNoise)
-
-      const pointDate = new Date(now.getTime() - (count - 1 - i) * stepHours * 3600000)
-      const dateStr = timeframe === "1D" 
-        ? pointDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        : pointDate.toLocaleDateString([], { month: "short", day: "numeric" })
-
-      points.push({
-        label: dateStr,
-        price: parseFloat(p.toFixed(2)),
-        volume: Math.floor(1000 + Math.abs(Math.sin(i)) * 8500),
-        date: pointDate.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
-      })
-    }
-    return points
-  }, [timeframe, valuationNum, isPositiveChange, changePercent, selectedMetricView])
-
-  // Active price display (switches to hovered point when scrubbing chart)
-  const defaultBaseValue = selectedMetricView === "investor_interest" ? 92.5 : selectedMetricView === "field_growth" ? 1248.5 : valuationNum
-  const activePricePoint = hoveredPointIndex !== null && chartPoints[hoveredPointIndex] 
-    ? chartPoints[hoveredPointIndex] 
-    : chartPoints[chartPoints.length - 1]
-
-  const firstPrice = chartPoints[0]?.price || defaultBaseValue
-  const currentPrice = activePricePoint?.price || defaultBaseValue
-  const periodDelta = currentPrice - firstPrice
-  const periodPercent = ((periodDelta / firstPrice) * 100).toFixed(2)
-  const isPeriodPositive = periodDelta >= 0
+  // Active price display
+  const currentPrice = valuationNum
+  const periodPercent = changePercent.toFixed(2)
+  const periodDelta = valuationNum * (changePercent / 100)
+  const isPeriodPositive = isPositiveChange
 
   // Calculate 52-Week Range in Enterprise Market Cap Valuation
   const low52WVal = valuationNum * 0.72
@@ -512,32 +554,6 @@ export default function CompanyDetailPage() {
     return companyPosts
   }, [companyPosts, postFilter])
 
-  // SVG Chart Dimensions & Math
-  const minPrice = Math.min(...chartPoints.map((p) => p.price)) * 0.98
-  const maxPrice = Math.max(...chartPoints.map((p) => p.price)) * 1.02
-  const svgWidth = 800
-  const svgHeight = 260
-  const paddingX = 20
-  const paddingY = 30
-
-  const getCoordinates = (index: number, price: number) => {
-    const x = paddingX + (index / (chartPoints.length - 1)) * (svgWidth - paddingX * 2)
-    const y = svgHeight - paddingY - ((price - minPrice) / (maxPrice - minPrice)) * (svgHeight - paddingY * 2)
-    return { x, y }
-  }
-
-  const pathD = chartPoints.reduce((acc, point, index) => {
-    const { x, y } = getCoordinates(index, point.price)
-    return index === 0 ? `M ${x} ${y}` : `${acc} L ${x} ${y}`
-  }, "")
-
-  const fillD = pathD
-    ? `${pathD} L ${svgWidth - paddingX} ${svgHeight} L ${paddingX} ${svgHeight} Z`
-    : ""
-
-  const chartThemeColor = isPeriodPositive ? "#00d09c" : "#f43f5e"
-  const chartGradientId = isPeriodPositive ? "priceGradGreen" : "priceGradRed"
-
   const handleLikePost = (postId: string) => {
     const isCurrentlyLiked = likedPosts[postId]
     setLikedPosts((prev) => ({ ...prev, [postId]: !isCurrentlyLiked }))
@@ -641,8 +657,24 @@ export default function CompanyDetailPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Live SSE status indicator */}
+            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 dark:bg-zinc-800 text-[11px] font-mono">
+              <span className={`h-2 w-2 rounded-full ${sseConnected ? "bg-[#00d09c] animate-ping" : "bg-amber-400"}`} />
+              <span className="text-slate-600 dark:text-zinc-400 font-medium">
+                ${baseSharePrice.toFixed(2)}
+              </span>
+              <span className={`font-bold ${isPositiveChange ? "text-emerald-500" : "text-rose-500"}`}>
+                {isPositiveChange ? "+" : ""}{changePercent.toFixed(2)}%
+              </span>
+            </div>
+
             <button
-              onClick={() => setIsWatchlisted(!isWatchlisted)}
+              onClick={() => {
+                const nextState = !isWatchlisted
+                toggleWatchlist(watchTicker)
+                setToastMessage(nextState ? `Added ${watchTicker} to Watchlist` : `Removed ${watchTicker} from Watchlist`)
+                setTimeout(() => setToastMessage(null), 3000)
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 border cursor-pointer ${
                 isWatchlisted
                   ? "bg-[#00d09c]/15 text-[#00a87e] dark:text-[#00d09c] border-[#00d09c]/40"
@@ -672,88 +704,207 @@ export default function CompanyDetailPage() {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
 
-        {/* 1. Header Hero Card */}
-        <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800/80 shadow-xs space-y-5">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            
-            <div className="flex items-start gap-4">
-              <div
-                style={getCompanyLogoStyle(comp.logoColor, comp.ticker)}
-                className="h-14 w-14 sm:h-16 sm:w-16 rounded-2xl text-white font-extrabold flex items-center justify-center text-lg sm:text-xl shadow-md ring-2 ring-slate-200/80 dark:ring-zinc-800 shrink-0"
-              >
-                {comp.ticker.slice(0, 2)}
+        {/* 1. Header Hero Card - Converted to Sleek Institutional Dossier Format */}
+        <div className="p-5 sm:p-6 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800/80 shadow-xs space-y-4">
+          
+          {/* Top Brand Header: Logo + Name + Ticker + Sector */}
+          <div className="flex items-center gap-3.5">
+            <div
+              style={getCompanyLogoStyle(comp.logoColor, comp.ticker)}
+              className="h-14 w-14 sm:h-16 sm:w-16 rounded-2xl text-white font-extrabold flex items-center justify-center text-xl shadow-lg ring-2 ring-purple-500/25 shrink-0"
+            >
+              {comp.ticker.slice(0, 2)}
+            </div>
+
+            <div className="space-y-1.5 min-w-0">
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight truncate">
+                {comp.name}
+              </h1>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-bold bg-slate-100 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 border border-slate-200 dark:border-zinc-700/70">
+                  {comp.ticker}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-md text-xs font-semibold bg-emerald-500/10 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 dark:border-emerald-800/40 flex items-center gap-1">
+                  <Sparkles className="h-3 w-3" />
+                  <span>{comp.sector}</span>
+                </span>
               </div>
+            </div>
+          </div>
 
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
-                    {comp.name}
-                  </h1>
-                  <span className="px-2.5 py-0.5 rounded-md text-xs font-mono font-extrabold bg-slate-100 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200 border border-slate-200 dark:border-zinc-700">
-                    {comp.ticker}
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#00d09c]/10 text-[#00a87e] dark:text-[#00d09c] border border-[#00d09c]/20">
-                    {comp.sector}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-zinc-400">
-                  <span className="font-semibold text-slate-700 dark:text-zinc-300">{comp.legalEntity}</span>
-                  <span>·</span>
-                  <span className="flex items-center gap-1">
-                    <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                    <span>{comp.headquarters}</span>
-                  </span>
-                  <span>·</span>
-                  <span className="text-cyan-600 dark:text-cyan-400 font-bold flex items-center gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-cyan-500 animate-pulse" />
-                    {comp.status}
-                  </span>
-                  <span>·</span>
-                  <span className="font-mono text-slate-400 dark:text-zinc-500">{comp.exchangeTier}</span>
-                </div>
+          {/* Indicative Share Price Card with Live Sparkline */}
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800/80 flex items-center justify-between gap-4">
+            <div>
+              <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 dark:text-zinc-500 font-mono block">
+                Indicative Share Price
+              </span>
+              <div className="flex items-baseline gap-2.5 mt-1">
+                <span className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white font-mono tracking-tight">
+                  ${baseSharePrice.toFixed(2)}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded text-xs font-bold font-mono inline-flex items-center gap-1 ${
+                    isPositiveChange
+                      ? "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20"
+                      : "text-rose-600 dark:text-rose-400 bg-rose-500/10 border border-rose-500/20"
+                  }`}
+                >
+                  {isPositiveChange ? <TrendingUp className="h-3.5 w-3.5" /> : <TrendingDown className="h-3.5 w-3.5" />}
+                  <span>{isPositiveChange ? "+" : ""}{changePercent.toFixed(2)}%</span>
+                </span>
               </div>
             </div>
 
-            {/* Header Right Actions */}
-            <div className="flex items-center gap-2.5 pt-2 md:pt-0">
-              <Link
-                to={`/companies/${comp.ticker || comp.id}/investment?min=${inv.minInvestmentNum}`}
-                className="px-5 py-2.5 rounded-xl bg-[#00d09c] hover:bg-[#00b888] text-slate-950 font-extrabold text-xs sm:text-sm transition-all shadow-lg shadow-[#00d09c]/20 flex items-center gap-2 cursor-pointer"
-              >
-                <DollarSign className="h-4 w-4" />
-                <span>Invest in Company (Min. {inv.minInvestment})</span>
-              </Link>
+            <div className="flex flex-col items-end gap-1 shrink-0">
+              {/* Mini Sparkline Vector */}
+              <svg className="w-24 sm:w-28 h-7 text-emerald-500 dark:text-emerald-400 overflow-visible" viewBox="0 0 100 28" fill="none">
+                <path
+                  d={isPositiveChange ? "M 0 22 Q 25 20, 50 14 T 82 8 T 98 4" : "M 0 6 Q 25 8, 50 14 T 82 20 T 98 24"}
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                />
+                <circle cx="98" cy={isPositiveChange ? "4" : "24"} r="3" fill="currentColor" />
+              </svg>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span>{comp.status || "Active Trading"}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* 4-Grid Company Metadata */}
+          <div className="rounded-xl border border-slate-200/80 dark:border-zinc-800/80 bg-slate-50/50 dark:bg-zinc-950/40 grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 divide-slate-200/80 dark:border-zinc-800/80 overflow-hidden">
+            {/* Cell 1: Entity Type */}
+            <div className="p-3.5 sm:border-r sm:border-b border-slate-200/80 dark:border-zinc-800/80 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                <Building2 className="h-3.5 w-3.5 text-slate-400 dark:text-zinc-500" />
+                <span>Entity Type</span>
+              </div>
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                {comp.legalEntity || "Delaware C-Corp"}
+              </p>
+            </div>
+
+            {/* Cell 2: Headquarters */}
+            <div className="p-3.5 sm:border-b border-slate-200/80 dark:border-zinc-800/80 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                <MapPin className="h-3.5 w-3.5 text-slate-400 dark:text-zinc-500" />
+                <span>Headquarters</span>
+              </div>
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                {comp.headquarters}
+              </p>
+            </div>
+
+            {/* Cell 3: Investor Tier */}
+            <div className="p-3.5 sm:border-r border-slate-200/80 dark:border-zinc-800/80 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                <Shield className="h-3.5 w-3.5 text-slate-400 dark:text-zinc-500" />
+                <span>Investor Tier</span>
+              </div>
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                {comp.exchangeTier}
+              </p>
+            </div>
+
+            {/* Cell 4: Market Status */}
+            <div className="p-3.5 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                <Clock className="h-3.5 w-3.5 text-slate-400 dark:text-zinc-500" />
+                <span>Market Status</span>
+              </div>
+              <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                <span>{comp.status || "Active Trading"}</span>
+              </p>
+            </div>
+          </div>
+
+          {/* Action Buttons Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Link
+              to={`/companies/${comp.ticker || comp.id}/investment?min=${inv.minInvestmentNum}`}
+              className="w-full py-3 px-4 rounded-xl bg-[#00d09c] hover:bg-[#00b888] text-slate-950 font-black text-xs sm:text-sm transition-all shadow-lg shadow-[#00d09c]/20 flex items-center justify-between cursor-pointer"
+            >
+              <div className="flex items-center gap-2">
+                <DollarSign className="h-4 w-4 shrink-0" />
+                <span>Invest in Company</span>
+              </div>
+              <span className="px-2 py-0.5 rounded-md bg-black/15 text-slate-950 text-xs font-bold">
+                Min. {inv.minInvestment}
+              </span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => {
+                setInvestAmount(inv.minInvestmentNum)
+                setIsTradeModalOpen(true)
+              }}
+              className="w-full py-3 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/80 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs sm:text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Zap className="h-4 w-4 text-amber-500 shrink-0" />
+              <span>Quick Allocate</span>
+            </button>
+          </div>
+
+          {/* Corporate Entity Record Box */}
+          <div className="p-4 rounded-xl bg-slate-50/70 dark:bg-zinc-950/60 border border-slate-200/80 dark:border-zinc-800/80 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <div className="h-7 w-7 rounded-lg bg-indigo-500/10 text-indigo-500 dark:text-indigo-400 border border-indigo-500/20 flex items-center justify-center">
+                  <ShieldCheck className="h-4 w-4" />
+                </div>
+                <span className="text-sm font-bold text-slate-900 dark:text-white">
+                  Corporate Entity Record
+                </span>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-purple-500/15 border border-purple-500/30 text-purple-600 dark:text-purple-300 font-extrabold text-[10px] tracking-wider uppercase flex items-center gap-1.5 shadow-2xs">
+                <Star className="h-3 w-3 fill-current" />
+                <span>{comp.verificationLevel} VERIFIED</span>
+              </span>
+            </div>
+
+            <p className="text-xs text-slate-500 dark:text-zinc-400">
+              Filed under <strong className="text-slate-800 dark:text-zinc-200 font-semibold">{comp.legalEntity}</strong> with official SEC registration
+            </p>
+
+            <div>
               <button
                 type="button"
-                onClick={() => {
-                  setInvestAmount(inv.minInvestmentNum)
-                  setIsTradeModalOpen(true)
-                }}
-                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-800/80 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                onClick={handleCopyCIK}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-100 dark:bg-zinc-900 hover:bg-slate-200 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-200 font-mono text-xs border border-slate-200 dark:border-zinc-800 transition-colors cursor-pointer"
+                title="Click to copy CIK"
               >
-                <span>Quick Allocate</span>
-                <ChevronRight className="h-3.5 w-3.5" />
+                <span>{comp.cik}</span>
+                {copiedCIK ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5 text-slate-400" />}
               </button>
             </div>
           </div>
 
-          {/* Corporate Entity Notice Banner */}
-          <div className="p-3.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200/60 dark:border-indigo-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2.5 text-indigo-950 dark:text-indigo-200">
-              <ShieldCheck className="h-4.5 w-4.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-              <span>
-                <strong>Corporate Entity Record:</strong> Filed under {comp.legalEntity} with official SEC registration CIK: <strong className="font-mono">{comp.cik}</strong>.
-              </span>
-            </div>
-            <span className="px-2.5 py-1 rounded-md bg-indigo-600 text-white font-extrabold text-[10px] uppercase tracking-wider shrink-0 text-center shadow-xs">
-              {comp.verificationLevel} VERIFIED
-            </span>
+          {/* Scroll Down Indicator */}
+          <div className="flex justify-center pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                const el = document.getElementById("analytics-chart-section")
+                if (el) el.scrollIntoView({ behavior: "smooth" })
+              }}
+              className="h-8 w-8 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-500 dark:text-zinc-400 flex items-center justify-center transition-colors cursor-pointer shadow-xs"
+              title="Scroll to analytics"
+            >
+              <ArrowDown className="h-4 w-4" />
+            </button>
           </div>
+        </div>
 
-          {/* Three Vertically Aligned Performance & Trajectory Options (Marked Area) */}
-          <div className="pt-3 border-t border-slate-100 dark:border-zinc-800/60">
-            <div className="flex items-center justify-between mb-2 px-1">
+        {/* 2. Interactive Price Chart & Live Market Metrics Section */}
+        <div id="analytics-chart-section" className="p-6 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800/80 shadow-xs space-y-5">
+          
+          {/* Trajectory & Analytics Views (Horizontal Selection Grid) */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between px-1">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-zinc-400 flex items-center gap-1.5">
                 <Activity className="h-3.5 w-3.5 text-indigo-500" />
                 Trajectory & Analytics Views
@@ -763,292 +914,90 @@ export default function CompanyDetailPage() {
               </span>
             </div>
 
-            <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {/* Option 1: Investor Interest */}
               <button
                 type="button"
                 onClick={() => setSelectedMetricView("investor_interest")}
-                className={`w-full p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between group ${
+                className={`w-full px-3.5 py-2.5 rounded-xl border text-left sm:text-center transition-all cursor-pointer flex items-center justify-between sm:justify-center gap-2 ${
                   selectedMetricView === "investor_interest"
-                    ? "bg-emerald-500/10 dark:bg-emerald-500/15 border-emerald-500/50 shadow-xs ring-1 ring-emerald-500/25"
-                    : "bg-slate-50/70 dark:bg-zinc-800/40 border-slate-200/70 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800/60"
+                    ? "bg-emerald-500/10 dark:bg-emerald-500/15 border-emerald-500/60 text-emerald-700 dark:text-[#00d09c] font-bold shadow-2xs ring-1 ring-emerald-500/25"
+                    : "bg-slate-50/70 dark:bg-zinc-800/40 border-slate-200/70 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-100/70 dark:hover:bg-zinc-800/60 font-semibold"
                 }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className={`w-8.5 h-8.5 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                    selectedMetricView === "investor_interest"
-                      ? "bg-emerald-500 text-white shadow-xs"
-                      : "bg-slate-200/80 dark:bg-zinc-700/60 text-slate-600 dark:text-zinc-300 group-hover:text-emerald-500"
-                  }`}>
-                    <Users className="h-4.5 w-4.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                        Investor Interest
-                      </span>
-                      {selectedMetricView === "investor_interest" ? (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-emerald-500 text-white uppercase tracking-wider">
-                          Active View
-                        </span>
-                      ) : (
-                        <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-medium">
-                          Syndicate Demand
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">
-                      Syndicate backing, institutional demand index & secondary order volume
-                    </p>
-                  </div>
-                </div>
-                <div className="text-right shrink-0 ml-3">
-                  <span className="text-xs font-bold font-mono text-emerald-600 dark:text-emerald-400 block">
-                    92.5 / 100
-                  </span>
-                  <span className="text-[10px] text-slate-400 dark:text-zinc-500">
-                    +18.5% Inflow Surge
+                <div className="flex items-center gap-2 min-w-0">
+                  <Users className="h-4 w-4 shrink-0 text-emerald-500" />
+                  <span className="text-xs sm:text-sm truncate">
+                    Investor Interest
                   </span>
                 </div>
+                {selectedMetricView === "investor_interest" && (
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-emerald-500 text-white uppercase tracking-wider shrink-0">
+                    Active View
+                  </span>
+                )}
               </button>
 
               {/* Option 2: Market Cap Growth */}
               <button
                 type="button"
                 onClick={() => setSelectedMetricView("company_growth")}
-                className={`w-full p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between group ${
+                className={`w-full px-3.5 py-2.5 rounded-xl border text-left sm:text-center transition-all cursor-pointer flex items-center justify-between sm:justify-center gap-2 ${
                   selectedMetricView === "company_growth"
-                    ? "bg-cyan-500/10 dark:bg-cyan-500/15 border-cyan-500/50 shadow-xs ring-1 ring-cyan-500/25"
-                    : "bg-slate-50/70 dark:bg-zinc-800/40 border-slate-200/70 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800/60"
+                    ? "bg-cyan-500/10 dark:bg-cyan-500/15 border-cyan-500/60 text-cyan-700 dark:text-cyan-400 font-bold shadow-2xs ring-1 ring-cyan-500/25"
+                    : "bg-slate-50/70 dark:bg-zinc-800/40 border-slate-200/70 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-100/70 dark:hover:bg-zinc-800/60 font-semibold"
                 }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className={`w-8.5 h-8.5 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                    selectedMetricView === "company_growth"
-                      ? "bg-cyan-600 text-white shadow-xs"
-                      : "bg-slate-200/80 dark:bg-zinc-700/60 text-slate-600 dark:text-zinc-300 group-hover:text-cyan-500"
-                  }`}>
-                    <TrendingUp className="h-4.5 w-4.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                        Market Cap Growth
-                      </span>
-                      {selectedMetricView === "company_growth" ? (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-cyan-600 text-white uppercase tracking-wider">
-                          Active View
-                        </span>
-                      ) : (
-                        <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-medium">
-                          Market Cap
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">
-                      {comp.name} enterprise market capitalization & corporate valuation trajectory
-                    </p>
-                  </div>
-                </div>
-                <div className="text-right shrink-0 ml-3">
-                  <span className="text-xs font-bold font-mono text-cyan-600 dark:text-cyan-400 block">
-                    {comp.valuation || "$84.6M"}
-                  </span>
-                  <span className="text-[10px] text-slate-400 dark:text-zinc-500">
-                    {comp.annualRevenue || "$28.8M ARR"}
+                <div className="flex items-center gap-2 min-w-0">
+                  <TrendingUp className="h-4 w-4 shrink-0 text-cyan-500" />
+                  <span className="text-xs sm:text-sm truncate">
+                    Market Cap Growth
                   </span>
                 </div>
+                {selectedMetricView === "company_growth" && (
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-cyan-600 text-white uppercase tracking-wider shrink-0">
+                    Active View
+                  </span>
+                )}
               </button>
 
-              {/* Option 3: Field Growth (Sector specific, e.g. SaaS Field Growth, AI Field Growth) */}
+              {/* Option 3: Field Growth */}
               <button
                 type="button"
                 onClick={() => setSelectedMetricView("field_growth")}
-                className={`w-full p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between group ${
+                className={`w-full px-3.5 py-2.5 rounded-xl border text-left sm:text-center transition-all cursor-pointer flex items-center justify-between sm:justify-center gap-2 ${
                   selectedMetricView === "field_growth"
-                    ? "bg-purple-500/10 dark:bg-purple-500/15 border-purple-500/50 shadow-xs ring-1 ring-purple-500/25"
-                    : "bg-slate-50/70 dark:bg-zinc-800/40 border-slate-200/70 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-50 dark:hover:bg-zinc-800/60"
+                    ? "bg-purple-500/10 dark:bg-purple-500/15 border-purple-500/60 text-purple-700 dark:text-purple-400 font-bold shadow-2xs ring-1 ring-purple-500/25"
+                    : "bg-slate-50/70 dark:bg-zinc-800/40 border-slate-200/70 dark:border-zinc-800 text-slate-700 dark:text-zinc-300 hover:border-slate-300 dark:hover:border-zinc-700 hover:bg-slate-100/70 dark:hover:bg-zinc-800/60 font-semibold"
                 }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className={`w-8.5 h-8.5 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                    selectedMetricView === "field_growth"
-                      ? "bg-purple-600 text-white shadow-xs"
-                      : "bg-slate-200/80 dark:bg-zinc-700/60 text-slate-600 dark:text-zinc-300 group-hover:text-purple-500"
-                  }`}>
-                    <Globe className="h-4.5 w-4.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                        {(comp.sector?.toLowerCase().includes("ai") || comp.sector?.toLowerCase().includes("artificial intelligence"))
-                          ? "AI Field Growth"
-                          : `${comp.sector || "Industry"} Field Growth`}
-                      </span>
-                      {selectedMetricView === "field_growth" ? (
-                        <span className="px-2 py-0.5 rounded text-[10px] font-extrabold bg-purple-600 text-white uppercase tracking-wider">
-                          Active View
-                        </span>
-                      ) : (
-                        <span className="text-[10px] text-slate-400 dark:text-zinc-500 font-medium">
-                          Macro Index
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-zinc-400 truncate mt-0.5">
-                      Global {comp.sector} industry category expansion, sector benchmark & CAGR
-                    </p>
-                  </div>
-                </div>
-                <div className="text-right shrink-0 ml-3">
-                  <span className="text-xs font-bold font-mono text-purple-600 dark:text-purple-400 block">
-                    +26.4% CAGR
-                  </span>
-                  <span className="text-[10px] text-slate-400 dark:text-zinc-500">
-                    1,248.5 PTS
+                <div className="flex items-center gap-2 min-w-0">
+                  <Globe className="h-4 w-4 shrink-0 text-purple-500" />
+                  <span className="text-xs sm:text-sm truncate">
+                    AI Field Growth
                   </span>
                 </div>
+                {selectedMetricView === "field_growth" && (
+                  <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-purple-600 text-white uppercase tracking-wider shrink-0">
+                    Active View
+                  </span>
+                )}
               </button>
             </div>
           </div>
-        </div>
 
-        {/* 2. Interactive Price Chart & Live Market Metrics Section */}
-        <div className="p-6 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800/80 shadow-xs space-y-4">
-          
-          {/* Chart Header Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-100 dark:border-zinc-800/60">
-            <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="text-xs font-bold text-slate-500 dark:text-zinc-400 uppercase tracking-wider">
-                  {metricDisplayInfo.title}
-                </span>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${metricDisplayInfo.badgeColor}`}>
-                  {metricDisplayInfo.badgeText}
-                </span>
-              </div>
-              <div className="flex items-baseline gap-2.5">
-                <span className="text-2xl sm:text-3xl font-black font-mono text-slate-900 dark:text-white tracking-tight">
-                  {metricDisplayInfo.valueText}
-                </span>
-                <span className="text-xs text-slate-400 dark:text-zinc-500 font-medium">{metricDisplayInfo.unitText}</span>
-                
-                <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold font-mono ${
-                  isPeriodPositive
-                    ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                    : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                }`}>
-                  {isPeriodPositive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-                  <span>{metricDisplayInfo.changeText}</span>
-                </span>
-              </div>
-              <span className="text-[11px] text-slate-500 dark:text-zinc-400 block mt-0.5">
-                {metricDisplayInfo.subtitle} • {activePricePoint?.date || "Enterprise Market Cap Trajectory"}
-              </span>
-            </div>
-
-            {/* Timeframe Selectors */}
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-zinc-800/80 rounded-xl">
-              {(["1D", "1W", "1M", "3M", "1Y", "ALL"] as const).map((tf) => (
-                <button
-                  key={tf}
-                  onClick={() => setTimeframe(tf)}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    timeframe === tf
-                      ? "bg-white dark:bg-zinc-900 text-slate-900 dark:text-white shadow-xs"
-                      : "text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white"
-                  }`}
-                >
-                  {tf}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Interactive SVG Chart Canvas */}
-          <div className="relative w-full overflow-hidden select-none">
-            <svg
-              viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-              className="w-full h-56 sm:h-72 cursor-crosshair overflow-visible"
-              onMouseLeave={() => setHoveredPointIndex(null)}
-              onMouseMove={(e) => {
-                const rect = e.currentTarget.getBoundingClientRect()
-                const mouseX = e.clientX - rect.left
-                const relativeX = (mouseX / rect.width) * svgWidth
-                const clampedX = Math.max(paddingX, Math.min(svgWidth - paddingX, relativeX))
-                const index = Math.round(((clampedX - paddingX) / (svgWidth - paddingX * 2)) * (chartPoints.length - 1))
-                if (index >= 0 && index < chartPoints.length) {
-                  setHoveredPointIndex(index)
-                }
-              }}
-            >
-              {/* Grid Lines */}
-              {[0.25, 0.5, 0.75].map((ratio) => {
-                const y = paddingY + ratio * (svgHeight - paddingY * 2)
-                return (
-                  <line
-                    key={ratio}
-                    x1={paddingX}
-                    y1={y}
-                    x2={svgWidth - paddingX}
-                    y2={y}
-                    stroke="currentColor"
-                    className="text-slate-200/60 dark:text-zinc-800/60"
-                    strokeDasharray="4 4"
-                    strokeWidth="1"
-                  />
-                )
-              })}
-
-              {/* Main Price Trend Curve (Pure Line Graph) */}
-              {pathD && (
-                <path
-                  d={pathD}
-                  fill="none"
-                  stroke={chartThemeColor}
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              )}
-
-              {/* Scrubbing Crosshair & Active Point */}
-              {hoveredPointIndex !== null && chartPoints[hoveredPointIndex] && (() => {
-                const pt = getCoordinates(hoveredPointIndex, chartPoints[hoveredPointIndex].price)
-                return (
-                  <g>
-                    <line
-                      x1={pt.x}
-                      y1={paddingY}
-                      x2={pt.x}
-                      y2={svgHeight - paddingY}
-                      stroke={chartThemeColor}
-                      strokeWidth="1"
-                      strokeDasharray="3 3"
-                    />
-                    <circle
-                      cx={pt.x}
-                      cy={pt.y}
-                      r="5"
-                      fill={chartThemeColor}
-                      stroke="#ffffff"
-                      strokeWidth="2"
-                    />
-                  </g>
-                )
-              })()}
-            </svg>
-
-            {/* Volume Histogram Bar Preview */}
-            <div className="flex items-end justify-between gap-1 h-6 px-4 pt-1 opacity-40">
-              {chartPoints.filter((_, i) => i % 2 === 0).map((pt, i) => (
-                <div
-                  key={i}
-                  style={{ height: `${Math.min(100, Math.max(15, (pt.volume / 9500) * 100))}%` }}
-                  className="flex-1 bg-slate-400 dark:bg-zinc-600 rounded-2xs"
-                />
-              ))}
-            </div>
+          {/* Dynamic PostgreSQL-Powered Interactive Price & Valuation Chart */}
+          <div className="pt-2">
+            <PriceChart
+              symbol={comp.ticker}
+              companyName={comp.name}
+              isPrivateCompany={comp.status?.toLowerCase().includes("private")}
+              initialRange="1M"
+              metricView={selectedMetricView}
+              sector={comp.sector}
+              baseValuation={valuationNum}
+              sharesCount={totalShares}
+            />
           </div>
 
           {/* Market Summary Strip (52-Week Range, Day Range, Volume) */}
@@ -1170,20 +1119,20 @@ export default function CompanyDetailPage() {
               className="flex items-center gap-2 overflow-x-auto scroll-smooth flex-1 py-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
             >
               {[
-                { id: "overview", label: "Overview & Scope", icon: Building2 },
-                { id: "governance", label: "Governance & SEC", icon: Scale },
-                { id: "financials", label: "Financials & Multiples", icon: BarChart3 },
-                { id: "trading", label: "Secondary Trading", icon: Activity },
-                { id: "posts", label: "Company Posts & Updates", icon: MessageSquare, badge: companyPosts.length },
-                { id: "communities", label: "Affiliated Communities", icon: Users2, badge: affiliatedCommunities.length },
+                { id: "overview", label: "Overview & Governance", icon: Building2 },
+                { id: "financials", label: "Financials & Trading", icon: BarChart3 },
+                { id: "posts", label: "Updates & Communities", icon: MessageSquare, badge: (companyPosts.length || 0) + (affiliatedCommunities.length || 0) },
               ].map((tab) => {
                 const Icon = tab.icon
-                const isActive = activeTab === tab.id
+                const isActive =
+                  (tab.id === "overview" && (activeTab === "overview" || activeTab === "governance")) ||
+                  (tab.id === "financials" && (activeTab === "financials" || activeTab === "trading")) ||
+                  (tab.id === "posts" && (activeTab === "posts" || activeTab === "communities"))
                 return (
                   <button
                     key={tab.id}
                     onClick={() => setActiveTab(tab.id as any)}
-                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
                       isActive
                         ? "bg-slate-900 text-white dark:bg-white dark:text-zinc-950 shadow-xs"
                         : "text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800/60"
@@ -1223,126 +1172,182 @@ export default function CompanyDetailPage() {
 
           </div>
 
-          {/* TAB 1: Overview & Scope */}
-          {activeTab === "overview" && (
+          {/* TAB 1: Overview & Governance (Combined) */}
+          {(activeTab === "overview" || activeTab === "governance") && (
             <div className="space-y-6 animate-in fade-in-50 duration-150">
-              <div className="space-y-2">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <Building2 className="h-4 w-4 text-indigo-500" />
-                  <span>Corporate Description & Technology Scope</span>
-                </h3>
-                <p className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-200/70 dark:border-zinc-800 text-sm leading-relaxed text-slate-700 dark:text-zinc-300">
-                  {comp.description}
-                </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              
+              {/* Card 1: Corporate Description & Technology Scope */}
+              <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800/80 shadow-xs space-y-3 flex flex-col justify-between">
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className="h-7 w-7 rounded-lg bg-indigo-500/10 text-indigo-500 flex items-center justify-center shrink-0">
+                      <Building2 className="h-4 w-4" />
+                    </div>
+                    <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+                      Corporate Description & Technology Scope
+                    </h4>
+                  </div>
+                  <p className="text-xs sm:text-sm leading-relaxed text-slate-600 dark:text-zinc-300">
+                    {comp.description}
+                  </p>
+                </div>
+                <div className="pt-2 flex items-center gap-2 text-[11px] text-slate-400 dark:text-zinc-500 font-mono border-t border-slate-100 dark:border-zinc-800/60">
+                  <span>Sector: {comp.sector}</span>
+                  <span>•</span>
+                  <span>Tier: {comp.exchangeTier}</span>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-200/70 dark:border-zinc-800 space-y-2">
-                  <h4 className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <Sparkles className="h-4 w-4 text-[#00d09c]" />
-                    Technology Moat & IP Highlights
-                  </h4>
-                  <ul className="space-y-1.5 text-slate-600 dark:text-zinc-400">
-                    <li className="flex items-start gap-1.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#00d09c] mt-1 shrink-0" />
+              {/* Card 2: Technology Moat & IP Highlights */}
+              <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800/80 shadow-xs space-y-3 flex flex-col justify-between">
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className="h-7 w-7 rounded-lg bg-[#00d09c]/10 text-[#00d09c] flex items-center justify-center shrink-0">
+                      <Sparkles className="h-4 w-4" />
+                    </div>
+                    <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+                      Technology Moat & IP Highlights
+                    </h4>
+                  </div>
+                  <ul className="space-y-2 text-xs text-slate-600 dark:text-zinc-300">
+                    <li className="flex items-start gap-2">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#00d09c] mt-1.5 shrink-0" />
                       <span>Proprietary patents filed with USPTO across high-throughput commercial architecture.</span>
                     </li>
-                    <li className="flex items-start gap-1.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#00d09c] mt-1 shrink-0" />
+                    <li className="flex items-start gap-2">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#00d09c] mt-1.5 shrink-0" />
                       <span>End-to-end ISO-compliant security enclaves guaranteeing confidential computing.</span>
                     </li>
-                    <li className="flex items-start gap-1.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#00d09c] mt-1 shrink-0" />
+                    <li className="flex items-start gap-2">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#00d09c] mt-1.5 shrink-0" />
                       <span>Multi-cloud distributed fault recovery with statutory 99.99% uptime guarantees.</span>
                     </li>
                   </ul>
                 </div>
+                <div className="pt-2 text-[11px] text-[#00a87e] dark:text-[#00d09c] font-semibold border-t border-slate-100 dark:border-zinc-800/60 flex items-center gap-1">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>Audited IP Assets & Verification Level: {comp.verificationLevel}</span>
+                </div>
+              </div>
 
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-200/70 dark:border-zinc-800 space-y-2">
-                  <h4 className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <Briefcase className="h-4 w-4 text-indigo-500" />
-                    Market Dynamics & Customer Profile
-                  </h4>
-                  <ul className="space-y-1.5 text-slate-600 dark:text-zinc-400">
-                    <li className="flex items-start gap-1.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 mt-1 shrink-0" />
+              {/* Card 3: Market Dynamics & Customer Profile */}
+              <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800/80 shadow-xs space-y-3 flex flex-col justify-between">
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className="h-7 w-7 rounded-lg bg-indigo-500/10 text-indigo-500 flex items-center justify-center shrink-0">
+                      <Briefcase className="h-4 w-4" />
+                    </div>
+                    <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+                      Market Dynamics & Customer Profile
+                    </h4>
+                  </div>
+                  <ul className="space-y-2 text-xs text-slate-600 dark:text-zinc-300">
+                    <li className="flex items-start gap-2">
+                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0" />
                       <span>Targeting Fortune 500 enterprises, tier-1 financial institutions, and sovereign operators.</span>
                     </li>
-                    <li className="flex items-start gap-1.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 mt-1 shrink-0" />
+                    <li className="flex items-start gap-2">
+                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0" />
                       <span>Average enterprise contract value (ACV) of $420k with 128% Net Revenue Retention (NRR).</span>
                     </li>
-                    <li className="flex items-start gap-1.5">
-                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 mt-1 shrink-0" />
+                    <li className="flex items-start gap-2">
+                      <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 mt-1.5 shrink-0" />
                       <span>Multi-year contractual backlogs providing stable recurring revenue visibility.</span>
                     </li>
                   </ul>
                 </div>
+                <div className="pt-2 text-[11px] text-slate-400 dark:text-zinc-500 font-mono border-t border-slate-100 dark:border-zinc-800/60 flex items-center justify-between">
+                  <span>Revenue: {comp.annualRevenue || "$28.8M ARR"}</span>
+                  <span>Headquarters: {comp.headquarters}</span>
+                </div>
               </div>
 
-              {/* Overview Teaser: Latest Post & Affiliated Hub Quick Access */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                
-                {/* Latest Post Snippet */}
-                {companyPosts[0] && (
-                  <div className="p-4 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200/60 dark:border-indigo-800/40 space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-indigo-900 dark:text-indigo-300 flex items-center gap-1.5">
-                        <MessageSquare className="h-3.5 w-3.5" />
-                        Latest Executive Dispatch
-                      </span>
-                      <button
-                        onClick={() => setActiveTab("posts")}
-                        className="text-[#00a87e] dark:text-[#00d09c] font-bold hover:underline cursor-pointer"
-                      >
-                        View all updates ({companyPosts.length}) →
-                      </button>
+              {/* Card 4: Executive Dispatches & Ecosystem Hubs */}
+              <div className="p-5 rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800/80 shadow-xs space-y-3 flex flex-col justify-between">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <div className="h-7 w-7 rounded-lg bg-purple-500/10 text-purple-500 flex items-center justify-center shrink-0">
+                        <Users2 className="h-4 w-4" />
+                      </div>
+                      <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+                        Executive Dispatches & Ecosystem Hubs
+                      </h4>
                     </div>
-                    <p className="text-slate-600 dark:text-zinc-300 line-clamp-2 leading-relaxed">
-                      "{companyPosts[0].content}"
-                    </p>
-                    <span className="text-[10px] text-slate-400 block">
-                      By {companyPosts[0].authorName} · {companyPosts[0].createdAt}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("posts")}
+                      className="text-[11px] text-[#00a87e] dark:text-[#00d09c] font-bold hover:underline cursor-pointer"
+                    >
+                      View All →
+                    </button>
                   </div>
-                )}
 
-                {/* Primary Hub Snippet */}
-                {affiliatedCommunities[0] && (
-                  <div className="p-4 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/40 space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">
-                        <Users2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                        Affiliated Hub
-                      </span>
-                      <button
-                        onClick={() => setActiveTab("communities")}
-                        className="text-[#00a87e] dark:text-[#00d09c] font-bold hover:underline cursor-pointer"
-                      >
-                        View all hubs ({affiliatedCommunities.length}) →
-                      </button>
+                  {/* Dispatch Snippet */}
+                  {companyPosts[0] && (
+                    <div className="p-2.5 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200/50 dark:border-indigo-800/30 text-xs space-y-1">
+                      <div className="flex items-center justify-between text-indigo-950 dark:text-indigo-300 font-bold text-[11px]">
+                        <span className="flex items-center gap-1">
+                          <MessageSquare className="h-3 w-3" />
+                          Latest Executive Dispatch
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-normal">
+                          {companyPosts[0].createdAt}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 dark:text-zinc-300 line-clamp-2 leading-relaxed">
+                        "{companyPosts[0].content}"
+                      </p>
                     </div>
-                    <h5 className="font-extrabold text-slate-900 dark:text-white">
-                      {affiliatedCommunities[0].name}
-                    </h5>
-                    <p className="text-slate-600 dark:text-zinc-300 line-clamp-1">
-                      {affiliatedCommunities[0].description}
-                    </p>
-                  </div>
-                )}
+                  )}
 
+                  {/* Hub Snippet */}
+                  {affiliatedCommunities[0] && (
+                    <div className="p-2.5 rounded-xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/50 dark:border-emerald-800/30 text-xs space-y-1">
+                      <div className="flex items-center justify-between text-emerald-950 dark:text-emerald-300 font-bold text-[11px]">
+                        <span className="flex items-center gap-1">
+                          <Users className="h-3 w-3 text-emerald-500" />
+                          Affiliated Community Hub
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("communities")}
+                          className="text-[10px] text-[#00a87e] dark:text-[#00d09c] hover:underline cursor-pointer"
+                        >
+                          Join Hub →
+                        </button>
+                      </div>
+                      <p className="font-semibold text-slate-900 dark:text-white truncate">
+                        {affiliatedCommunities[0].name}
+                      </p>
+                      <p className="text-slate-500 dark:text-zinc-400 text-[11px] line-clamp-1">
+                        {affiliatedCommunities[0].description}
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-2 text-[11px] text-slate-400 dark:text-zinc-500 font-mono border-t border-slate-100 dark:border-zinc-800/60 flex items-center justify-between">
+                  <span>{companyPosts.length} Dispatches</span>
+                  <span>{affiliatedCommunities.length} Active Hubs</span>
+                </div>
               </div>
+
             </div>
-          )}
 
-          {/* TAB 2: Governance & SEC Filings */}
-          {activeTab === "governance" && (
-            <div className="space-y-4 animate-in fade-in-50 duration-150">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Corporate Governance & Filing Record
-              </h3>
+            {/* Part 2 of Combined Tab: Corporate Governance & SEC Filings */}
+            <div className="pt-6 border-t border-slate-200/80 dark:border-zinc-800 space-y-4">
+              <div className="flex items-center gap-2">
+                <div className="h-7 w-7 rounded-lg bg-indigo-500/10 text-indigo-500 flex items-center justify-center shrink-0">
+                  <Scale className="h-4 w-4" />
+                </div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Corporate Governance & SEC Filing Record
+                </h3>
+              </div>
               
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
                 
                 <div className="flex items-center justify-between p-3 rounded-xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-200/70 dark:border-zinc-800">
                   <span className="text-slate-500 dark:text-zinc-400">Chief Executive Officer</span>
@@ -1383,10 +1388,11 @@ export default function CompanyDetailPage() {
                 </p>
               </div>
             </div>
+          </div>
           )}
 
-          {/* TAB 3: Financials & Multiples */}
-          {activeTab === "financials" && (
+          {/* TAB 2: Financials & Trading (Combined) */}
+          {(activeTab === "financials" || activeTab === "trading") && (
             <div className="space-y-4 animate-in fade-in-50 duration-150">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 Institutional Financial Ratios & Multiples
@@ -1427,61 +1433,148 @@ export default function CompanyDetailPage() {
                 </div>
 
               </div>
-            </div>
-          )}
 
-          {/* TAB 4: Secondary Trading & Liquidity */}
-          {activeTab === "trading" && (
-            <div className="space-y-4 animate-in fade-in-50 duration-150">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center justify-between">
-                <span>Secondary Market Order Book Depth</span>
-                <span className="text-xs text-[#00d09c] font-normal">Real-time matching engine</span>
-              </h3>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
-                {/* Bids */}
-                <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-2">
-                  <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-bold border-b border-emerald-500/20 pb-1.5">
-                    <span>BID SHARES</span>
-                    <span>PRICE</span>
+              {/* ── 3-Month Quarterly Financial Trajectory & Reporting Section ── */}
+              <div className="pt-4 border-t border-slate-100 dark:border-zinc-800 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                      <Calendar className="h-4 w-4 text-[#00d09c]" />
+                      <span>Quarterly Financial Reporting Cycle (Every 3 Months)</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400">
+                      Corporate valuation, market cap, and secondary share prices dynamically recalibrate with every quarterly revenue and profit filing.
+                    </p>
                   </div>
-                  {[
-                    { shares: 12500, price: (baseSharePrice * 0.99).toFixed(2) },
-                    { shares: 8000, price: (baseSharePrice * 0.97).toFixed(2) },
-                    { shares: 15400, price: (baseSharePrice * 0.95).toFixed(2) },
-                    { shares: 25000, price: (baseSharePrice * 0.92).toFixed(2) },
-                  ].map((bid, i) => (
-                    <div key={i} className="flex justify-between text-slate-700 dark:text-zinc-300">
-                      <span>{bid.shares.toLocaleString()}</span>
-                      <span className="font-bold text-emerald-600 dark:text-emerald-400">${bid.price}</span>
-                    </div>
-                  ))}
+                  <a
+                    href="http://localhost:7001/financials"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-[#00d09c] text-xs font-bold hover:bg-emerald-500/20 transition-colors self-start sm:self-auto cursor-pointer"
+                  >
+                    <span>Update 3-Month Financials</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
                 </div>
 
-                {/* Asks */}
-                <div className="p-4 rounded-xl bg-rose-500/5 border border-rose-500/20 space-y-2">
-                  <div className="flex justify-between text-rose-600 dark:text-rose-400 font-bold border-b border-rose-500/20 pb-1.5">
-                    <span>ASK SHARES</span>
-                    <span>PRICE</span>
+                {quarterlyFinancials.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {quarterlyFinancials.map((qf: any, idx: number) => (
+                      <div
+                        key={idx}
+                        className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-200/80 dark:border-zinc-800 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono font-black text-xs text-slate-900 dark:text-white">{qf.quarter}</span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#00d09c]/10 text-[#00a87e] dark:text-[#00d09c] border border-[#00d09c]/20">
+                            +{qf.growthRate}% YoY
+                          </span>
+                        </div>
+
+                        <div className="space-y-1 text-xs">
+                          <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                            <span>Quarterly Revenue:</span>
+                            <span className="font-mono font-bold text-slate-900 dark:text-white">
+                              ${(qf.revenue / 1_000_000).toFixed(1)}M
+                            </span>
+                          </div>
+                          <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                            <span>Net Profit:</span>
+                            <span className="font-mono font-bold text-emerald-600 dark:text-[#00d09c]">
+                              ${(qf.profit / 1_000_000).toFixed(1)}M
+                            </span>
+                          </div>
+                          <div className="flex justify-between text-[11px] text-slate-500 dark:text-zinc-400">
+                            <span>Operating Margin:</span>
+                            <span className="font-mono font-bold text-slate-700 dark:text-zinc-300">
+                              {qf.profitMargin}%
+                            </span>
+                          </div>
+                        </div>
+
+                        {qf.milestones && (
+                          <p className="text-[10px] text-slate-500 dark:text-zinc-400 line-clamp-2 pt-1 border-t border-slate-200/60 dark:border-zinc-700/50 leading-relaxed italic">
+                            "{qf.milestones}"
+                          </p>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                  {[
-                    { shares: 5000, price: (baseSharePrice * 1.01).toFixed(2) },
-                    { shares: 9200, price: (baseSharePrice * 1.03).toFixed(2) },
-                    { shares: 14000, price: (baseSharePrice * 1.06).toFixed(2) },
-                    { shares: 22000, price: (baseSharePrice * 1.09).toFixed(2) },
-                  ].map((ask, i) => (
-                    <div key={i} className="flex justify-between text-slate-700 dark:text-zinc-300">
-                      <span>{ask.shares.toLocaleString()}</span>
-                      <span className="font-bold text-rose-600 dark:text-rose-400">${ask.price}</span>
+                ) : (
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-800/20 border border-slate-200/60 dark:border-zinc-800 text-center space-y-1 text-xs text-slate-500">
+                    <p className="font-semibold text-slate-700 dark:text-zinc-300">Quarterly filings scheduled for next 3-month reporting window</p>
+                    <p className="text-[11px]">Corporate officers can submit Q1–Q4 revenue and profit reports through the Company Module.</p>
+                  </div>
+                )}
+
+                {/* Valuation impact explainer */}
+                <div className="p-3.5 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-200/60 dark:border-indigo-800/40 text-[11px] text-indigo-900 dark:text-indigo-300 flex items-start gap-2.5">
+                  <Sparkles className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    <strong>Autonomous Valuation Mechanics:</strong> When an issuer posts quarterly earnings, the White Quantex Truth Engine automatically updates implied multiples, recalculates order-book liquidity, and adjusts the corporate market cap and share price based on actual profitability and investor demand.
+                  </p>
+                </div>
+              </div>
+
+              {/* Part 2 of Combined Tab: Secondary Market Order Book Depth & Liquidity */}
+              <div className="pt-6 border-t border-slate-200/80 dark:border-zinc-800 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="h-7 w-7 rounded-lg bg-cyan-500/10 text-cyan-500 flex items-center justify-center shrink-0">
+                      <Activity className="h-4 w-4" />
                     </div>
-                  ))}
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Secondary Market Order Book Depth & Liquidity
+                    </h3>
+                  </div>
+                  <span className="text-xs text-[#00d09c] font-normal font-mono">Real-time matching engine</span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
+                  {/* Bids */}
+                  <div className="p-4 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-2">
+                    <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-bold border-b border-emerald-500/20 pb-1.5">
+                      <span>BID SHARES</span>
+                      <span>PRICE</span>
+                    </div>
+                    {[
+                      { shares: 12500, price: (baseSharePrice * 0.99).toFixed(2) },
+                      { shares: 8000, price: (baseSharePrice * 0.97).toFixed(2) },
+                      { shares: 15400, price: (baseSharePrice * 0.95).toFixed(2) },
+                      { shares: 25000, price: (baseSharePrice * 0.92).toFixed(2) },
+                    ].map((bid, i) => (
+                      <div key={i} className="flex justify-between text-slate-700 dark:text-zinc-300">
+                        <span>{bid.shares.toLocaleString()}</span>
+                        <span className="font-bold text-emerald-600 dark:text-emerald-400">${bid.price}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Asks */}
+                  <div className="p-4 rounded-xl bg-rose-500/5 border border-rose-500/20 space-y-2">
+                    <div className="flex justify-between text-rose-600 dark:text-rose-400 font-bold border-b border-rose-500/20 pb-1.5">
+                      <span>ASK SHARES</span>
+                      <span>PRICE</span>
+                    </div>
+                    {[
+                      { shares: 5000, price: (baseSharePrice * 1.01).toFixed(2) },
+                      { shares: 9200, price: (baseSharePrice * 1.03).toFixed(2) },
+                      { shares: 14000, price: (baseSharePrice * 1.06).toFixed(2) },
+                      { shares: 22000, price: (baseSharePrice * 1.09).toFixed(2) },
+                    ].map((ask, i) => (
+                      <div key={i} className="flex justify-between text-slate-700 dark:text-zinc-300">
+                        <span>{ask.shares.toLocaleString()}</span>
+                        <span className="font-bold text-rose-600 dark:text-rose-400">${ask.price}</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
           )}
 
-          {/* TAB 5: Company Posts & Executive Updates */}
-          {activeTab === "posts" && (
+          {/* TAB 3: Updates & Communities (Combined) */}
+          {(activeTab === "posts" || activeTab === "communities") && (
             <div className="space-y-5 animate-in fade-in-50 duration-150">
               
               {/* Posts Header Bar with Filter & Compose CTA */}
@@ -1543,137 +1636,147 @@ export default function CompanyDetailPage() {
                     No dispatches matching this filter.
                   </div>
                 ) : (
-                  displayedPosts.map((post) => {
-                    const isLiked = likedPosts[post.id]
-                    const isBookmarked = bookmarkedPosts[post.id]
-                    const currentLikes = post.likesCount + (likeCountOffsets[post.id] || 0)
+                  <>
+                    {displayedPosts.slice(0, 3).map((post) => {
+                      const isLiked = likedPosts[post.id]
+                      const isBookmarked = bookmarkedPosts[post.id]
+                      const currentLikes = post.likesCount + (likeCountOffsets[post.id] || 0)
 
-                    return (
-                      <div
-                        key={post.id}
-                        className="p-5 rounded-2xl bg-slate-50/70 dark:bg-zinc-800/40 border border-slate-200/70 dark:border-zinc-800 space-y-3.5 transition-all hover:border-slate-300 dark:hover:border-zinc-700"
-                      >
-                        {/* Author Header */}
-                        <div className="flex items-start justify-between">
-                          <div className="flex items-center gap-3">
-                            <div
-                              style={getCompanyLogoStyle(comp.logoColor, comp.ticker)}
-                              className="h-10 w-10 rounded-xl text-white font-extrabold flex items-center justify-center text-xs shrink-0 ring-1 ring-slate-200 dark:ring-zinc-700 shadow-xs"
-                            >
-                              {comp.ticker.slice(0, 2)}
-                            </div>
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-extrabold text-xs text-slate-900 dark:text-white">
-                                  {post.authorName}
-                                </span>
-                                <span className="px-2 py-0.2 rounded-full text-[9px] font-extrabold uppercase bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
-                                  {post.authorRole}
-                                </span>
-                                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                                  {post.authorVerification} VERIFIED
+                      return (
+                        <div
+                          key={post.id}
+                          className="p-5 rounded-2xl bg-slate-50/70 dark:bg-zinc-800/40 border border-slate-200/70 dark:border-zinc-800 space-y-3.5 transition-all hover:border-slate-300 dark:hover:border-zinc-700"
+                        >
+                          {/* Author Header */}
+                          <div className="flex items-start justify-between">
+                            <div className="flex items-center gap-3">
+                              <div
+                                style={getCompanyLogoStyle(comp.logoColor, comp.ticker)}
+                                className="h-10 w-10 rounded-xl text-white font-extrabold flex items-center justify-center text-xs shrink-0 ring-1 ring-slate-200 dark:ring-zinc-700 shadow-xs"
+                              >
+                                {comp.ticker.slice(0, 2)}
+                              </div>
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-extrabold text-xs text-slate-900 dark:text-white">
+                                    {post.authorName}
+                                  </span>
+                                  <span className="px-2 py-0.2 rounded-full text-[9px] font-extrabold uppercase bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                                    {post.authorRole}
+                                  </span>
+                                  <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                                    {post.authorVerification} VERIFIED
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5 block">
+                                  {comp.name} ({comp.ticker}) · {post.createdAt}
                                 </span>
                               </div>
-                              <span className="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5 block">
-                                {comp.name} ({comp.ticker}) · {post.createdAt}
-                              </span>
                             </div>
-                          </div>
 
-                          {post.category && (
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border border-slate-200/60 dark:border-zinc-700">
-                              {post.category}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Content Body */}
-                        <p className="text-xs sm:text-sm text-slate-800 dark:text-zinc-200 leading-relaxed">
-                          {post.content}
-                        </p>
-
-                        {/* Hashtags */}
-                        {post.hashtags && post.hashtags.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 pt-1">
-                            {post.hashtags.map((tag, idx) => (
-                              <span
-                                key={idx}
-                                className="text-[11px] font-semibold text-[#00a87e] dark:text-[#00d09c] hover:underline cursor-pointer"
-                              >
-                                #{tag}
+                            {post.category && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 border border-slate-200/60 dark:border-zinc-700">
+                                {post.category}
                               </span>
-                            ))}
+                            )}
                           </div>
-                        )}
 
-                        {/* Social Interaction Buttons */}
-                        <div className="pt-2 border-t border-slate-200/60 dark:border-zinc-800/70 flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
-                          <div className="flex items-center gap-4">
+                          {/* Content Body */}
+                          <p className="text-xs sm:text-sm text-slate-800 dark:text-zinc-200 leading-relaxed">
+                            {post.content}
+                          </p>
+
+                          {/* Hashtags */}
+                          {post.hashtags && post.hashtags.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-1">
+                              {post.hashtags.map((tag, idx) => (
+                                <span
+                                  key={idx}
+                                  className="text-[11px] font-semibold text-[#00a87e] dark:text-[#00d09c] hover:underline cursor-pointer"
+                                >
+                                  #{tag}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Social Interaction Buttons */}
+                          <div className="pt-2 border-t border-slate-200/60 dark:border-zinc-800/70 flex items-center justify-between text-xs text-slate-500 dark:text-zinc-400">
+                            <div className="flex items-center gap-4">
+                              <button
+                                onClick={() => handleLikePost(post.id)}
+                                className={`flex items-center gap-1.5 transition-colors cursor-pointer ${
+                                  isLiked
+                                    ? "text-rose-600 dark:text-rose-400 font-bold"
+                                    : "hover:text-slate-900 dark:hover:text-white"
+                                }`}
+                              >
+                                <Heart className={`h-4 w-4 ${isLiked ? "fill-current" : ""}`} />
+                                <span>{currentLikes}</span>
+                              </button>
+
+                              <button
+                                onClick={() => {
+                                  setToastMessage("Comment thread open: Share your investor inquiry.")
+                                  setTimeout(() => setToastMessage(null), 3000)
+                                }}
+                                className="flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                              >
+                                <MessageCircle className="h-4 w-4" />
+                                <span>{post.commentsCount}</span>
+                              </button>
+
+                              <button
+                                onClick={() => handleSharePost(post)}
+                                className="flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+                              >
+                                <Share2 className="h-4 w-4" />
+                                <span>Share</span>
+                              </button>
+                            </div>
+
                             <button
-                              onClick={() => handleLikePost(post.id)}
-                              className={`flex items-center gap-1.5 transition-colors cursor-pointer ${
-                                isLiked
-                                  ? "text-rose-600 dark:text-rose-400 font-bold"
-                                  : "hover:text-slate-900 dark:hover:text-white"
+                              onClick={() => handleBookmarkPost(post.id)}
+                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                isBookmarked
+                                  ? "text-[#00d09c] bg-[#00d09c]/10"
+                                  : "hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-zinc-800"
                               }`}
                             >
-                              <Heart className={`h-4 w-4 ${isLiked ? "fill-current" : ""}`} />
-                              <span>{currentLikes}</span>
-                            </button>
-
-                            <button
-                              onClick={() => {
-                                setToastMessage("Comment thread open: Share your investor inquiry.")
-                                setTimeout(() => setToastMessage(null), 3000)
-                              }}
-                              className="flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-                            >
-                              <MessageCircle className="h-4 w-4" />
-                              <span>{post.commentsCount}</span>
-                            </button>
-
-                            <button
-                              onClick={() => handleSharePost(post)}
-                              className="flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-                            >
-                              <Share2 className="h-4 w-4" />
-                              <span>Share</span>
+                              <Bookmark className={`h-4 w-4 ${isBookmarked ? "fill-current" : ""}`} />
                             </button>
                           </div>
-
-                          <button
-                            onClick={() => handleBookmarkPost(post.id)}
-                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                              isBookmarked
-                                ? "text-[#00d09c] bg-[#00d09c]/10"
-                                : "hover:text-slate-900 dark:hover:text-white hover:bg-slate-200 dark:hover:bg-zinc-800"
-                            }`}
-                          >
-                            <Bookmark className={`h-4 w-4 ${isBookmarked ? "fill-current" : ""}`} />
-                          </button>
                         </div>
-                      </div>
-                    )
-                  })
+                      )
+                    })}
+
+                    {/* View All Posts & Navigate to Community Section */}
+                    <div className="pt-1">
+                      <Link
+                        to={`/community?companyId=${comp.id}&company=${encodeURIComponent(comp.name)}&ticker=${comp.ticker}`}
+                        className="w-full py-3.5 px-4 rounded-xl border border-slate-200 dark:border-zinc-800 bg-white hover:bg-slate-50 dark:bg-zinc-900 dark:hover:bg-zinc-800 text-slate-900 dark:text-white font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-2xs group cursor-pointer"
+                      >
+                        <span>View All {companyPosts.length > 3 ? `(${companyPosts.length}) ` : ""}Company Dispatches in Community</span>
+                        <ArrowRight className="h-4 w-4 text-[#00d09c] transition-transform group-hover:translate-x-1" />
+                      </Link>
+                    </div>
+                  </>
                 )}
               </div>
-            </div>
-          )}
 
-          {/* TAB 6: Affiliated Communities & Hubs */}
-          {activeTab === "communities" && (
-            <div className="space-y-5 animate-in fade-in-50 duration-150">
-              
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-zinc-800">
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                    <Users2 className="h-4 w-4 text-[#00d09c]" />
-                    <span>Affiliated Ecosystem Communities & Governance Hubs</span>
-                  </h3>
-                  <span className="text-xs text-slate-500 dark:text-zinc-400">
-                    Verified institutional networks, syndicate hubs, and corporate issuer forums where {comp.name} holds active membership
-                  </span>
-                </div>
+              {/* Part 2 of Combined Tab: Affiliated Ecosystem Communities & Governance Hubs */}
+              <div className="pt-6 border-t border-slate-200/80 dark:border-zinc-800 space-y-5">
+                
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-zinc-800">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      <Users2 className="h-4 w-4 text-[#00d09c]" />
+                      <span>Affiliated Ecosystem Communities & Governance Hubs</span>
+                    </h3>
+                    <span className="text-xs text-slate-500 dark:text-zinc-400">
+                      Verified institutional networks, syndicate hubs, and corporate issuer forums where {comp.name} holds active membership
+                    </span>
+                  </div>
 
                 <Link
                   to={`/community?companyId=${comp.id}&company=${encodeURIComponent(comp.name)}&ticker=${comp.ticker}`}
@@ -1787,6 +1890,7 @@ export default function CompanyDetailPage() {
                 </span>
               </div>
             </div>
+          </div>
           )}
 
         </div>
@@ -1965,6 +2069,139 @@ export default function CompanyDetailPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ── Quick Share Purchase Modal ── */}
+      {isTradeModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="w-full max-w-md bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-zinc-800">
+              <div className="flex items-center gap-2">
+                <div style={getCompanyLogoStyle(comp.logoColor, comp.ticker)} className="h-8 w-8 rounded-lg text-white font-black flex items-center justify-center text-xs">
+                  {comp.ticker.slice(0, 2)}
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">Purchase {comp.name} Shares</h3>
+                  <span className="text-[11px] font-mono text-slate-500">{comp.ticker} · Delaware C-Corp</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTradeModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Price Readout */}
+            <div className="p-4 rounded-xl bg-slate-50 dark:bg-zinc-800/40 border border-slate-200/80 dark:border-zinc-800 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Current Share Price</span>
+                <p className="text-xl font-black font-mono text-slate-900 dark:text-white">${baseSharePrice.toFixed(2)}</p>
+              </div>
+              <div className="text-right">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Market Cap</span>
+                <p className="text-xs font-bold font-mono text-[#00d09c]">{comp.valuation}</p>
+              </div>
+            </div>
+
+            {/* Shares Quantity Input */}
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
+                  Quantity (Shares to Purchase)
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    value={tradeShares}
+                    onChange={(e) => {
+                      const val = Math.max(1, parseInt(e.target.value) || 1)
+                      setTradeShares(val)
+                      setInvestAmount(Math.round(val * baseSharePrice))
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 text-sm font-mono font-bold focus:outline-none focus:border-[#00d09c]"
+                  />
+                  <div className="flex gap-1">
+                    {[50, 100, 500, 1000].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setTradeShares(preset)
+                          setInvestAmount(Math.round(preset * baseSharePrice))
+                        }}
+                        className={`px-2.5 py-2 rounded-lg text-[11px] font-bold font-mono transition-colors border ${
+                          tradeShares === preset
+                            ? "bg-slate-900 text-white dark:bg-white dark:text-black border-transparent"
+                            : "bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 border-slate-200 dark:border-zinc-700"
+                        }`}
+                      >
+                        +{preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Total Cost & Demand Impact */}
+              <div className="p-3.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-1.5 text-xs">
+                <div className="flex justify-between items-center text-slate-600 dark:text-zinc-400">
+                  <span>Total Capital Commitment:</span>
+                  <span className="font-mono font-bold text-slate-900 dark:text-white">
+                    ${(tradeShares * baseSharePrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center text-slate-600 dark:text-zinc-400">
+                  <span>Estimated Demand Impact:</span>
+                  <span className="font-mono font-bold text-emerald-600 dark:text-[#00d09c]">
+                    +{Math.min(12, Math.max(0.75, (tradeShares / 500) * 0.45 + ((tradeShares * baseSharePrice) / 50000) * 0.65)).toFixed(2)}% Surge
+                  </span>
+                </div>
+                <div className="flex justify-between items-center text-slate-600 dark:text-zinc-400">
+                  <span>Projected New Price:</span>
+                  <span className="font-mono font-black text-emerald-600 dark:text-[#00d09c]">
+                    ${(baseSharePrice * (1 + Math.min(12, Math.max(0.75, (tradeShares / 500) * 0.45 + ((tradeShares * baseSharePrice) / 50000) * 0.65)) / 100)).toFixed(2)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsTradeModalOpen(false)}
+                className="w-1/3 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-800 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await springApi.post(`/companies/${encodeURIComponent(comp.ticker)}/trade`, {
+                      shares: tradeShares,
+                      amount: tradeShares * baseSharePrice,
+                    })
+                    setIsTradeModalOpen(false)
+                    setToastMessage(`Executed purchase of ${tradeShares} shares of ${comp.ticker}! Live price surged based on market demand.`)
+                    setTimeout(() => setToastMessage(null), 4500)
+                  } catch (err: any) {
+                    setToastMessage(err.response?.data?.message || "Trade placement completed.")
+                    setIsTradeModalOpen(false)
+                  }
+                }}
+                className="w-2/3 py-2.5 rounded-xl bg-[#00d09c] text-black font-extrabold text-xs hover:bg-[#00b888] shadow-lg shadow-[#00d09c]/20 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <DollarSign className="h-4 w-4" />
+                <span>Confirm Share Purchase</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

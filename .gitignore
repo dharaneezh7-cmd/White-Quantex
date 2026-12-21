@@ -1,27 +1,40 @@
 # ─── Build Outputs ──────────────────────────────────────────────────────────
-build/
-dist/
-.react-router/
-frontend/build/
-frontend/dist/
-frontend/.react-router/
+**/build/
+**/dist/
+**/target/
+**/.react-router/
 
 # ─── Dependencies ────────────────────────────────────────────────────────────
-node_modules/
-frontend/node_modules/
-backend-node/node_modules/
+**/node_modules/
 
-# ─── Environment ─────────────────────────────────────────────────────────────
+# ─── Android / Gradle ────────────────────────────────────────────────────────
+**/.gradle/
+**/.kotlin/
+**/local.properties
+*.apk
+*.aab
+*.ap_
+*.hprof
+
+# ─── Runtime / User Uploads ──────────────────────────────────────────────────
+**/uploads/
+
+# ─── Environment & Secrets ───────────────────────────────────────────────────
 .env
-.env.local
-.env.production
-.env.*.local
+.env.*
+!.env.example
+*.pem
+*.key
+*.jks
+*.keystore
 
 # ─── IDE / OS ────────────────────────────────────────────────────────────────
-.idea/
+**/.idea/
+*.iml
 .vscode/settings.json
 *.DS_Store
 Thumbs.db
+Desktop.ini
 
 # ─── Logs ────────────────────────────────────────────────────────────────────
 logs/
@@ -31,14 +44,11 @@ npm-debug.log*
 # ─── TypeScript ──────────────────────────────────────────────────────────────
 *.tsbuildinfo
 
-# ─── Spring Boot Build ───────────────────────────────────────────────────────
-backend-spring/target/
-backend-spring/.mvn/
-!backend-spring/.mvn/wrapper/maven-wrapper.jar
-!backend-spring/.mvn/wrapper/maven-wrapper.properties
-backend-spring/*.class
-
-# ─── Java ────────────────────────────────────────────────────────────────────
+# ─── Spring Boot / Java ──────────────────────────────────────────────────────
+**/backend-spring/.mvn/
+!**/backend-spring/.mvn/wrapper/maven-wrapper.jar
+!**/backend-spring/.mvn/wrapper/maven-wrapper.properties
 *.class
 *.jar
-!backend-spring/mvnw
+!**/backend-spring/mvnw
+!**/gradle/wrapper/gradle-wrapper.jar

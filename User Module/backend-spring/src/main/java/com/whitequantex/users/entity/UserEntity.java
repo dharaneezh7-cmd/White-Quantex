@@ -3,6 +3,7 @@ package com.whitequantex.users.entity;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Entity
@@ -33,20 +34,36 @@ public class UserEntity {
     private String username;
 
     private String displayName;
+    @Column(columnDefinition = "TEXT")
     private String headline;
+    @Column(columnDefinition = "TEXT")
     private String bio;
+    @Column(columnDefinition = "TEXT")
+    private String specializations;
+    @Column(columnDefinition = "TEXT")
     private String avatarUrl;
+    @Column(columnDefinition = "TEXT")
     private String coverImageUrl;
     private String location;
+    @Column(columnDefinition = "TEXT")
     private String website;
+    @Column(columnDefinition = "TEXT")
     private String linkedinUrl;
+    @Column(columnDefinition = "TEXT")
     private String twitterUrl;
+    @Column(columnDefinition = "TEXT")
     private String githubUrl;
     private String phone;
+    private Integer age;
+    private String occupation;
+    private LocalDate dateOfBirth;
+    private String gender;
+    private String city;
+    private String state;
     private String country;
 
     @Builder.Default
-    private String primaryRole = "FOUNDER";
+    private String primaryRole = "USER";
 
     @Builder.Default
     private String accountType = "individual";

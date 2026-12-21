@@ -1,0 +1,80 @@
+# Render Blueprint for White Quantex 2.0 Backends
+# Set all sync: false secret/URL values in the Render Dashboard before deploying.
+
+services:
+  # ── 1. User Module Spring Boot API ─────────────────────────────────────────
+  - type: web
+    name: white-quantex-user-api
+    runtime: docker
+    rootDir: "User Module/backend-spring"
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /actuator/health/readiness
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: FRONTEND_URL
+        sync: false # e.g. https://white-quantex.vercel.app,https://company-white-quantex.vercel.app
+      - key: MAIL_USERNAME
+        sync: false
+      - key: MAIL_APP_PASSWORD
+        sync: false
+      - key: TWELVE_DATA_API_KEY
+        sync: false
+
+  # ── 2. Company Module Spring Boot API ──────────────────────────────────────
+  - type: web
+    name: white-quantex-company-api
+    runtime: docker
+    rootDir: "Company Module/backend-spring"
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: PORT
+        value: "8081"
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        sync: false # Must match white-quantex-user-api
+      - key: FRONTEND_URL
+        sync: false # e.g. https://company-white-quantex.vercel.app,https://white-quantex.vercel.app
+
+  # ── 3. Node.js Social & Real-Time Chat API (Socket.IO) ─────────────────────
+  - type: web
+    name: white-quantex-node-api
+    runtime: node
+    rootDir: "User Module/backend-node"
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3001"
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        sync: false # Must match Spring Boot JWT_SECRET
+      - key: CHAT_ENCRYPTION_SALT
+        sync: false # Required in production (generate 32+ random bytes)
+      - key: SPRING_BOOT_URL
+        sync: false # e.g. https://white-quantex-user-api.onrender.com
+      - key: FRONTEND_URL
+        sync: false # e.g. https://white-quantex.vercel.app
+      - key: ALLOWED_ORIGINS
+        sync: false # Comma-separated Vercel frontend URLs

@@ -65,9 +65,14 @@ export const Navbar = React.memo(function Navbar() {
             <div className="flex h-8 w-8 items-center justify-center rounded-none bg-slate-900 text-white dark:bg-white dark:text-zinc-950 font-black shadow-sm">
               <span className="text-xs">WQ</span>
             </div>
-            <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-              White <span style={{ color: "#00cf9b" }}>Quantex</span>
-            </span>
+            <div className="flex flex-col">
+              <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white leading-none">
+                White <span style={{ color: "#00cf9b" }}>Quantex</span>
+              </span>
+              <span className="text-[9px] font-black uppercase tracking-wider text-[#00a87e] dark:text-[#00d09c] leading-none mt-1">
+                Company & Venture Portal
+              </span>
+            </div>
           </Link>
 
           <div className="hidden items-center gap-1 md:flex">
@@ -135,15 +140,6 @@ export const Navbar = React.memo(function Navbar() {
             <span>User Portal</span>
             <ExternalLink className="h-3 w-3" />
           </a>
-
-          {/* Post Update Action */}
-          <Link
-            to="/post"
-            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold bg-[#00d09c]/10 text-[#00a87e] dark:text-[#00d09c] border border-[#00d09c]/30 hover:bg-[#00d09c]/20 transition-all cursor-pointer"
-          >
-            <Radio className="h-3.5 w-3.5" />
-            <span>Post Update</span>
-          </Link>
 
           {/* Sign In Link */}
           <Link

@@ -13,12 +13,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 
 import org.springframework.boot.autoconfigure.flyway.FlywayMigrationStrategy;
+import org.springframework.context.annotation.Profile;
 import java.math.BigDecimal;
 import java.util.UUID;
 
 @SpringBootApplication
-@EnableWebSocket
-@EnableScheduling
 public class WhiteQuantexApplication {
 
     public static void main(String[] args) {
@@ -26,6 +25,7 @@ public class WhiteQuantexApplication {
     }
 
     @Bean
+    @Profile("dev")
     public FlywayMigrationStrategy flywayMigrationStrategy() {
         return flyway -> {
             flyway.repair();
@@ -34,6 +34,7 @@ public class WhiteQuantexApplication {
     }
 
     @Bean
+    @Profile("dev")
     public CommandLineRunner initData(UserRepository userRepository, BusinessRepository businessRepository, PasswordEncoder passwordEncoder) {
         return args -> {
             if (userRepository.count() == 0) {

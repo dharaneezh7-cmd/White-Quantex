@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react"
 import { Link, useNavigate } from "react-router"
 import { Bookmark, Star, Layers, ArrowRight, Plus, Trash2, Check, ExternalLink } from "lucide-react"
+import { useStockWatchlist } from "../../../hooks/useStockWatchlist"
 
 export interface ExploreWatchlistsTabProps {
   activeNavTab: "my_watchlist" | "all_watchlist"
@@ -17,21 +18,14 @@ export function ExploreWatchlistsTab({
 }: ExploreWatchlistsTabProps) {
   const navigate = useNavigate()
   const isVentures = entityLabel === "Ventures"
-  const storageKey = isVentures ? "wq_venture_watchlist" : "wq_corporate_watchlist"
+  const isStocks = entityLabel === "Stocks"
+  const storageKey = isStocks
+    ? "wq_market_watchlist"
+    : isVentures
+    ? "wq_venture_watchlist"
+    : "wq_corporate_watchlist"
 
-  // Load saved watchlist tickers from localStorage
-  const [pinnedTickers, setPinnedTickers] = useState<string[]>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const saved = localStorage.getItem(storageKey)
-        if (saved) {
-          const parsed = JSON.parse(saved)
-          if (Array.isArray(parsed)) return parsed
-        }
-      } catch {}
-    }
-    return []
-  })
+  const { watchlist: pinnedTickers, isWatched, toggleWatchlist: togglePin } = useStockWatchlist(storageKey)
 
   // Followed curated baskets
   const [followedBaskets, setFollowedBaskets] = useState<Record<string, boolean>>(() => {
@@ -44,26 +38,19 @@ export function ExploreWatchlistsTab({
     return {}
   })
 
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false)
-  const [addSearchQuery, setAddSearchQuery] = useState("")
-
-  const saveWatchlist = (tickers: string[]) => {
-    setPinnedTickers(tickers)
+  useEffect(() => {
     if (typeof window !== "undefined") {
       try {
-        localStorage.setItem(storageKey, JSON.stringify(tickers))
-      } catch {}
+        const saved = localStorage.getItem(`${storageKey}_baskets`)
+        setFollowedBaskets(saved ? JSON.parse(saved) : {})
+      } catch {
+        setFollowedBaskets({})
+      }
     }
-  }
+  }, [storageKey])
 
-  const togglePin = (ticker: string) => {
-    const cleanTicker = ticker.toUpperCase()
-    if (pinnedTickers.includes(cleanTicker)) {
-      saveWatchlist(pinnedTickers.filter((t) => t !== cleanTicker))
-    } else {
-      saveWatchlist([...pinnedTickers, cleanTicker])
-    }
-  }
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false)
+  const [addSearchQuery, setAddSearchQuery] = useState("")
 
   const toggleBasketFollow = (basketKey: string) => {
     setFollowedBaskets((prev) => {
@@ -205,7 +192,7 @@ export function ExploreWatchlistsTab({
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs">
                     <span className="text-slate-500">Valuation: <strong className="text-slate-900 dark:text-white">{wl.valuation}</strong></span>
-                    <span className="text-emerald-500 font-bold">{wl.change24h || "+0.0%"} 24h</span>
+                    <span className={`${String(wl.change24h || "").startsWith("-") ? "text-rose-500" : "text-emerald-500"} font-bold`}>{wl.change24h || "+0.0%"} 24h</span>
                   </div>
                   <div className="flex justify-between text-[10px] text-slate-400">
                     <span>Revenue: <strong className="text-slate-700 dark:text-zinc-300">{wl.annualRevenue || "N/A"}</strong></span>
@@ -216,7 +203,13 @@ export function ExploreWatchlistsTab({
                 <div className="pt-2 flex items-center justify-between">
                   <span className="text-[10px] text-slate-400 font-mono">CIK: {wl.cik || "VERIFIED"}</span>
                   <Link
-                    to={`/companies/${wl.ticker}`}
+                    to={
+                      isStocks
+                        ? `/markets/${wl.ticker}`
+                        : isVentures
+                        ? `/companies/${wl.ticker}?from=ventures`
+                        : `/companies/${wl.ticker}`
+                    }
                     className="px-3 py-1.5 rounded-lg bg-[#00d09c] hover:bg-[#00b888] text-slate-950 font-black text-xs transition-colors cursor-pointer flex items-center gap-1 shadow-xs active:scale-95"
                   >
                     <span>View Profile</span>
@@ -268,7 +261,7 @@ export function ExploreWatchlistsTab({
                   })
                   .slice(0, 50)
                   .map((comp) => {
-                    const isPinned = pinnedTickers.includes(comp.ticker?.toUpperCase())
+                    const isPinned = isWatched(comp.ticker)
                     return (
                       <div
                         key={comp.id || comp.ticker}

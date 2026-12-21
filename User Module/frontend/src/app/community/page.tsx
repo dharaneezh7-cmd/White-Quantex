@@ -5,7 +5,7 @@ import {
   ShieldCheck, CheckCircle2, UserPlus, MessageCircle, ArrowUpRight, Filter,
   PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Menu, X, Image as ImageIcon, Compass,
   Send, Loader2, Building2, ExternalLink, Copy, Check, Briefcase, Globe, Calendar, Radio,
-  Newspaper, Clock, ArrowRight, Rocket, User
+  Newspaper, Clock, ArrowRight, Rocket, User, Pencil, Trash2, AlertCircle, RefreshCw, Zap
 } from "lucide-react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { useNavigate, useSearchParams } from "react-router"
@@ -20,10 +20,30 @@ import { InvestorCard } from "../../components/shared/InvestorCard"
 import { MemberProfileModal, type ProfileMemberData } from "../../components/community/MemberProfileModal"
 import { useAuthStore } from "../../stores/auth-store"
 import { communityService, type CommunityMember, type CommunityNotification } from "../../services/community/communityService"
+import { nodeApi } from "../../services/api/client"
 import { exploreService, type CorporateNews } from "../../services/explore/exploreService"
 import { getCompanyLogoStyle } from "../explore/utils/exploreUtils"
 import { formatNumber, getInitials, cn } from "../../lib/utils"
 import type { Post, Comment, Community } from "../../types"
+
+// User-friendly creation timestamp formatter
+function formatPostTimestamp(dateStr?: string): string {
+  if (!dateStr) return ""
+  try {
+    const date = new Date(dateStr)
+    if (isNaN(date.getTime())) return dateStr
+    return new Intl.DateTimeFormat("en-US", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    }).format(date)
+  } catch {
+    return dateStr
+  }
+}
 
 // Notification icon resolver based on notification type
 function getNotificationIcon(type: string) {
@@ -43,7 +63,7 @@ function getNotificationIcon(type: string) {
   }
 }
 
-// Helper to determine if a post originates from an operating Company Account
+// Helper to determine if a post originates from an operating Company Account (Registered via http://localhost:7001)
 export function isCompanyAccountPost(p: Post): boolean {
   const authorType = (p.authorType || p.author?.authorType || "").toUpperCase()
   const accountType = (p.authorAccountType || p.author?.accountType || "").toUpperCase()
@@ -53,39 +73,10 @@ export function isCompanyAccountPost(p: Post): boolean {
   if (p.id?.startsWith("official-post-") || p.id?.startsWith("company-post-")) {
     return true
   }
-  // Must not be a venture account
-  if (authorType === "VENTURE" || accountType === "VENTURE" || accountType === "VENTURE_CAPITAL" || p.id?.startsWith("venture-post-")) {
-    return false
-  }
-  const role = (p.author?.role || "").toUpperCase()
-  if (role === "INVESTOR") return false
-  const headline = (p.author?.headline || "").toLowerCase()
-  const isVentureHeadline =
-    headline.includes("venture") ||
-    headline.includes("general partner") ||
-    headline.includes("managing partner") ||
-    headline.includes("managing director @") ||
-    headline.includes("capital") ||
-    headline.includes("fund") ||
-    headline.includes("syndicate")
-  if (isVentureHeadline) return false
-  const isCorporate =
-    role === "CORPORATE" ||
-    headline.includes("ceo @") ||
-    headline.includes("founder & ceo") ||
-    headline.includes("founder @") ||
-    headline.includes("chief executive") ||
-    headline.includes("corp") ||
-    headline.includes("technologies") ||
-    headline.includes("energy") ||
-    headline.includes("robotics") ||
-    headline.includes("neurotech") ||
-    headline.includes("biotech") ||
-    headline.includes("labs")
-  return isCorporate
+  return false
 }
 
-// Helper to determine if a post originates from an institutional Venture Account
+// Helper to determine if a post originates from an institutional Venture Account (Registered via http://localhost:7001)
 export function isVentureAccountPost(p: Post): boolean {
   const authorType = (p.authorType || p.author?.authorType || "").toUpperCase()
   const accountType = (p.authorAccountType || p.author?.accountType || "").toUpperCase()
@@ -95,25 +86,12 @@ export function isVentureAccountPost(p: Post): boolean {
   if (p.id?.startsWith("venture-post-")) {
     return true
   }
-  // Must not be a company account
-  if (authorType === "COMPANY" || accountType === "COMPANY" || accountType === "CORPORATE_ISSUER" || p.id?.startsWith("official-post-") || p.id?.startsWith("company-post-")) {
-    return false
-  }
-  const role = (p.author?.role || "").toUpperCase()
-  if (role === "CORPORATE") return false
-  const headline = (p.author?.headline || "").toLowerCase()
-  const isVentureHeadline =
-    headline.includes("venture") ||
-    headline.includes("general partner") ||
-    headline.includes("managing partner") ||
-    headline.includes("partner @") ||
-    headline.includes("managing director") ||
-    headline.includes("capital") ||
-    headline.includes("fund") ||
-    headline.includes("syndicate") ||
-    headline.includes("horizons") ||
-    headline.includes("sequoia")
-  return role === "INVESTOR" || isVentureHeadline
+  return false
+}
+
+// Helper to determine if a post originates from a User Account (Registered via http://localhost:7000)
+export function isUserAccountPost(p: Post): boolean {
+  return !isCompanyAccountPost(p) && !isVentureAccountPost(p)
 }
 
 // Resolve the official Company or Venture Name when posting from a corporate or venture account
@@ -122,7 +100,7 @@ export function resolvePostAccountName(post: Post): string {
   const isVenture = isVentureAccountPost(post)
 
   if (!isCompany && !isVenture) {
-    return post.author?.displayName || (post as any).authorName || "Alexander Vance"
+    return post.author?.displayName || (post as any).authorName || "Ecosystem Member"
   }
 
   // 1. If explicit companyId is set and is human-readable (not a generic internal ID)
@@ -146,7 +124,7 @@ export function resolvePostAccountName(post: Post): string {
       AFSN: "AeroFusion Technologies",
       OCGN: "OmniCognition Labs",
       VGRD: "VerdeGrid Energy Systems",
-      TFLOW: "TeraFlow BioTech",
+      TFLOW: "TechFlow AI Solutions Inc.",
       GGRID: "NovaGrid Energy Networks",
       NVMD: "NovaMind AI",
       MSRB: "MediSync Robotics Corp",
@@ -194,7 +172,9 @@ export function resolvePostAvatarInitials(post: Post, accountName: string): stri
 
 // Interactive Post Comments Component
 function PostCommentsSection({ postId }: { postId: string }) {
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { user: authUser, isAuthenticated } = useAuthStore()
   const [commentText, setCommentText] = useState("")
 
   const { data: comments, isLoading } = useQuery({
@@ -207,6 +187,15 @@ function PostCommentsSection({ postId }: { postId: string }) {
     mutationFn: (content: string) => communityService.addComment(postId, content),
     onSuccess: () => {
       setCommentText("")
+      communityService.trackActivity(postId, { activityType: "COMMENT" })
+      queryClient.invalidateQueries({ queryKey: ["post-comments", postId] })
+      queryClient.invalidateQueries({ queryKey: ["community-posts"] })
+    },
+  })
+
+  const deleteCommentMutation = useMutation({
+    mutationFn: (commentId: string) => communityService.deleteComment(postId, commentId),
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["post-comments", postId] })
       queryClient.invalidateQueries({ queryKey: ["community-posts"] })
     },
@@ -214,6 +203,10 @@ function PostCommentsSection({ postId }: { postId: string }) {
 
   const handleAddComment = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!isAuthenticated || !authUser) {
+      navigate("/login")
+      return
+    }
     if (!commentText.trim() || addCommentMutation.isPending) return
     addCommentMutation.mutate(commentText.trim())
   }
@@ -252,37 +245,71 @@ function PostCommentsSection({ postId }: { postId: string }) {
         <p className="text-[11px] text-slate-400 py-1 italic">No comments yet. Be the first to reply!</p>
       ) : (
         <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
-          {comments.map((c) => (
-            <div
-              key={c.id}
-              className="p-2.5 rounded-[8px] bg-slate-50/70 dark:bg-zinc-900/60 border border-slate-200/60 dark:border-zinc-800/60 flex items-start gap-2.5"
-            >
-              <Avatar className="h-7 w-7 rounded-[6px] shrink-0">
-                <AvatarImage src={c.author?.avatarUrl} alt={c.author?.displayName} />
-                <AvatarFallback className="text-[10px] font-bold bg-slate-800 text-white rounded-[6px]">
-                  {getInitials(c.author?.displayName || "User")}
-                </AvatarFallback>
-              </Avatar>
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1">
-                    <span className="text-[11px] font-bold text-slate-900 dark:text-white">
-                      {c.author?.displayName || "Member"}
-                    </span>
-                    {c.author?.verificationLevel && (
-                      <VerificationBadge level={c.author.verificationLevel} />
-                    )}
+          {comments.map((c) => {
+            const isCommentAuthor = Boolean(
+              (authUser?.id && (c.author?.id === authUser.id || (c as any).wqAuthorId === authUser.id)) ||
+              ((authUser as any)?.wqUserId && (c.author?.id === (authUser as any).wqUserId || (c as any).wqAuthorId === (authUser as any).wqUserId)) ||
+              (authUser?.username && c.author?.username === authUser.username)
+            )
+            const commentAuthorName = (isCommentAuthor && authUser?.displayName)
+              ? authUser.displayName
+              : (c.author?.displayName || (c as any).authorName || "Member")
+            const commentAvatar = (isCommentAuthor && authUser?.avatarUrl)
+              ? authUser.avatarUrl
+              : c.author?.avatarUrl
+            const commentInitials = getInitials(commentAuthorName)
+
+            return (
+              <div
+                key={c.id}
+                className="p-2.5 rounded-[8px] bg-slate-50/70 dark:bg-zinc-900/60 border border-slate-200/60 dark:border-zinc-800/60 flex items-start gap-2.5"
+              >
+                <Avatar className="h-7 w-7 rounded-[6px] shrink-0">
+                  <AvatarImage src={commentAvatar} alt={commentAuthorName} />
+                  <AvatarFallback className="text-[10px] font-bold bg-slate-800 text-white rounded-[6px]">
+                    {commentInitials}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1">
+                      <span className="text-[11px] font-bold text-slate-900 dark:text-white">
+                        {commentAuthorName}
+                      </span>
+                      {c.author?.verificationLevel && (
+                        <VerificationBadge level={c.author.verificationLevel} />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-slate-400">
+                        {c.createdAt ? new Date(c.createdAt).toLocaleDateString() : ""}
+                      </span>
+                      {isCommentAuthor && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!isAuthenticated || !authUser) {
+                              navigate("/login")
+                              return
+                            }
+                            deleteCommentMutation.mutate(c.id)
+                          }}
+                          disabled={deleteCommentMutation.isPending}
+                          title="Delete comment"
+                          className="p-0.5 rounded text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <span className="text-[10px] text-slate-400">
-                    {c.createdAt ? new Date(c.createdAt).toLocaleDateString() : ""}
-                  </span>
+                  <p className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-line">
+                    {c.content}
+                  </p>
                 </div>
-                <p className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed whitespace-pre-line">
-                  {c.content}
-                </p>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>
@@ -296,13 +323,32 @@ export default function CommunityPage() {
   const companyTickerParam = searchParams.get("ticker")
   const companyNameParam = searchParams.get("company")
 
-  const { user: authUser } = useAuthStore()
-  const currentUser = authUser || {
-    id: "u-1",
-    displayName: "User",
-    email: null,
-    verificationLevel: null,
-    trustScore: 0,
+  const { user: authUser, isAuthenticated } = useAuthStore()
+  const requireAuthOrRedirect = (): boolean => {
+    if (!isAuthenticated || !authUser) {
+      navigate("/login")
+      return false
+    }
+    return true
+  }
+  const currentUserId = authUser?.id || (authUser as any)?.wqUserId || "u-1"
+  const currentUserDisplayName =
+    authUser?.displayName ||
+    [authUser?.firstName, authUser?.lastName].filter(Boolean).join(" ") ||
+    authUser?.username ||
+    "User"
+
+  const currentUser = {
+    id: currentUserId,
+    wqUserId: currentUserId,
+    displayName: currentUserDisplayName,
+    username: authUser?.username || "user",
+    avatarUrl: authUser?.avatarUrl || "",
+    email: authUser?.email || null,
+    verificationLevel: authUser?.verificationLevel || "NONE",
+    trustScore: authUser?.trustScore,
+    primaryRole: authUser?.primaryRole || "FOUNDER",
+    headline: authUser?.headline || "Ecosystem Member",
   }
   const queryClient = useQueryClient()
 
@@ -313,8 +359,7 @@ export default function CommunityPage() {
   const [isSearchVisibleMobile, setIsSearchVisibleMobile] = useState(true)
   const lastScrollY = useRef(0)
 
-  const handleFeedScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const currentScrollY = e.currentTarget.scrollTop
+  const updateSearchVisibility = (currentScrollY: number) => {
     const diff = currentScrollY - lastScrollY.current
 
     // Always show search bar when near the top of the feed
@@ -324,42 +369,95 @@ export default function CommunityPage() {
       return
     }
 
-    // Scroll delta threshold to avoid jitter / noise
-    if (Math.abs(diff) >= 8) {
-      if (diff > 0) {
-        // Scrolling DOWN -> SHOW search bar
-        setIsSearchVisibleMobile(true)
-      } else {
-        // Scrolling UPWARD -> HIDE search bar
-        setIsSearchVisibleMobile(false)
-      }
+    // Require higher upward scroll delta to re-show search bar (prevents touch jitter)
+    if (diff >= 12) {
+      // Scrolling DOWN -> HIDE search bar
+      setIsSearchVisibleMobile(false)
+      lastScrollY.current = currentScrollY
+    } else if (diff <= -40) {
+      // Deliberate scroll UPWARD -> SHOW search bar
+      setIsSearchVisibleMobile(true)
       lastScrollY.current = currentScrollY
     }
   }
 
+  const handleFeedScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    updateSearchVisibility(e.currentTarget.scrollTop)
+  }
+
+  useEffect(() => {
+    const onWindowScroll = () => updateSearchVisibility(window.scrollY)
+    window.addEventListener("scroll", onWindowScroll, { passive: true })
+    return () => window.removeEventListener("scroll", onWindowScroll)
+  }, [])
+
   const [postContent, setPostContent] = useState("")
   const [selectedPostType] = useState<string>("POST")
-  const [selectedVisibility] = useState<string>("PUBLIC")
+  const [selectedVisibility, setSelectedVisibility] = useState<"PUBLIC" | "PROTECTED" | "PRIVATE">("PUBLIC")
+  const [selectedCommunityId, setSelectedCommunityId] = useState<string>("")
   const [mediaUrlInput, setMediaUrlInput] = useState("")
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false)
+  const [createPostError, setCreatePostError] = useState<string | null>(null)
+
+  // Edit Post State
+  const [editingPost, setEditingPost] = useState<Post | null>(null)
+  const [editContent, setEditContent] = useState("")
+  const [editVisibility, setEditVisibility] = useState<"PUBLIC" | "PROTECTED" | "PRIVATE">("PUBLIC")
+  const [editPostError, setEditPostError] = useState<string | null>(null)
 
   // Tabs & Filters
   const [isPostModalOpen, setIsPostModalOpen] = useState(false)
   const [isCreateCommunityModalOpen, setIsCreateCommunityModalOpen] = useState(false)
+  const [createCommunityError, setCreateCommunityError] = useState<string | null>(null)
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
   const [commName, setCommName] = useState("")
   const [commDesc, setCommDesc] = useState("")
   const [commCategory, setCommCategory] = useState("AI & ML")
   const [commIsPrivate, setCommIsPrivate] = useState(false)
 
-  const [activeTab, setActiveTab] = useState<"home" | "communities" | "people" | "news">("home")
-  const [feedFilter, setFeedFilter] = useState<"all" | "companies" | "ventures" | "my_posts">("all")
-  const [communitySubFilter, setCommunitySubFilter] = useState<"all" | "my_communities">("all")
-  const [peopleSubFilter, setPeopleSubFilter] = useState<"all" | "founders" | "investors">("all")
+  const [activeTab, setActiveTab] = useState<"home" | "communities" | "people" | "news">(() => {
+    if (typeof window !== "undefined") {
+      const urlTab = new URLSearchParams(window.location.search).get("tab") as any
+      if (urlTab) return urlTab
+      const saved = sessionStorage.getItem("wq_community_tab") as any
+      if (saved) return saved
+    }
+    return "home"
+  })
+  const [feedFilter, setFeedFilter] = useState<"all" | "companies" | "ventures" | "my_posts">(() => {
+    if (typeof window !== "undefined") return (sessionStorage.getItem("wq_feed_filter") as any) || "all"
+    return "all"
+  })
+  const [communitySubFilter, setCommunitySubFilter] = useState<"all" | "my_communities">(() => {
+    if (typeof window !== "undefined") return (sessionStorage.getItem("wq_comm_subfilter") as any) || "all"
+    return "all"
+  })
+  const [peopleSubFilter, setPeopleSubFilter] = useState<"all" | "founders" | "investors" | "following" | "followers">(() => {
+    if (typeof window !== "undefined") return (sessionStorage.getItem("wq_people_subfilter") as any) || "all"
+    return "all"
+  })
   const [notifFilter, setNotifFilter] = useState<"all" | "mentions" | "activity">("all")
 
   // News State
-  const [newsCategoryFilter, setNewsCategoryFilter] = useState<string>("ALL")
-  const [newsSearchQuery, setNewsSearchQuery] = useState<string>("")
+  const [newsCategoryFilter, setNewsCategoryFilter] = useState<string>(() => {
+    if (typeof window !== "undefined") return sessionStorage.getItem("wq_news_cat") || "ALL"
+    return "ALL"
+  })
+  const [newsSearchQuery, setNewsSearchQuery] = useState<string>(() => {
+    if (typeof window !== "undefined") return sessionStorage.getItem("wq_news_search") || ""
+    return ""
+  })
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem("wq_community_tab", activeTab)
+      sessionStorage.setItem("wq_feed_filter", feedFilter)
+      sessionStorage.setItem("wq_comm_subfilter", communitySubFilter)
+      sessionStorage.setItem("wq_people_subfilter", peopleSubFilter)
+      sessionStorage.setItem("wq_news_cat", newsCategoryFilter)
+      sessionStorage.setItem("wq_news_search", newsSearchQuery)
+    }
+  }, [activeTab, feedFilter, communitySubFilter, peopleSubFilter, newsCategoryFilter, newsSearchQuery])
   const [bookmarkedNews, setBookmarkedNews] = useState<Record<string, boolean>>({})
   const [selectedNewsArticle, setSelectedNewsArticle] = useState<CorporateNews | null>(null)
   const [copiedNewsId, setCopiedNewsId] = useState<string | null>(null)
@@ -390,18 +488,98 @@ export default function CommunityPage() {
     }
   })
   const [inspectedMember, setInspectedMember] = useState<ProfileMemberData | null>(null)
-  const toggleFollowUser = (userId: string) => {
+  const { data: serverFollowingIds } = useQuery({
+    queryKey: ["user-follows"],
+    queryFn: () => communityService.getFollowingList(),
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  })
+
+  useEffect(() => {
+    if (serverFollowingIds && serverFollowingIds.length > 0) {
+      setFollowedUsersMap((prev) => {
+        const next = { ...prev }
+        serverFollowingIds.forEach((id) => {
+          next[id] = true
+        })
+        try {
+          localStorage.setItem("wq_followed_users", JSON.stringify(next))
+        } catch {}
+        return next
+      })
+    }
+  }, [serverFollowingIds])
+
+  const toggleFollowUser = async (userId: string) => {
+    if (!requireAuthOrRedirect()) return
+    if (!userId) return
+    const isCurrentlyFollowing = Boolean(
+      followedUsersMap[userId] ||
+      (inspectedMember && (inspectedMember.id === userId || inspectedMember.username === userId) && (followedUsersMap[inspectedMember.id] || (inspectedMember.username && followedUsersMap[inspectedMember.username])))
+    )
+    const newFollowingState = !isCurrentlyFollowing
+    const delta = newFollowingState ? 1 : -1
+
+    // 1. Optimistic update in followedUsersMap
     setFollowedUsersMap((prev) => {
-      const next = { ...prev, [userId]: !prev[userId] }
+      const next = { ...prev, [userId]: newFollowingState }
+      if (inspectedMember && (inspectedMember.id === userId || inspectedMember.username === userId)) {
+        next[inspectedMember.id] = newFollowingState
+        if (inspectedMember.username) next[inspectedMember.username] = newFollowingState
+      }
       try {
         localStorage.setItem("wq_followed_users", JSON.stringify(next))
       } catch {}
       return next
     })
+
+    // 2. Optimistic update on inspectedMember
+    setInspectedMember((prev) => {
+      if (!prev) return prev
+      if (prev.id === userId || prev.username === userId) {
+        const currentFollowers = prev.followersCount ?? 0
+        return {
+          ...prev,
+          followersCount: Math.max(0, currentFollowers + delta),
+        }
+      }
+      return prev
+    })
+
+    // 3. Call backend API
+    try {
+      const res = newFollowingState
+        ? await communityService.followUser(userId)
+        : await communityService.unfollowUser(userId)
+
+      if (res && typeof res.followersCount === "number") {
+        setInspectedMember((prev) => {
+          if (!prev) return prev
+          if (prev.id === userId || prev.username === userId) {
+            return {
+              ...prev,
+              followersCount: res.followersCount,
+            }
+          }
+          return prev
+        })
+      }
+      queryClient.invalidateQueries({ queryKey: ["community-members"] })
+      queryClient.invalidateQueries({ queryKey: ["user-follows"] })
+    } catch (err: any) {
+      console.warn("Follow API sync note:", err?.message)
+    }
   }
 
   useEffect(() => {
-    const handleOpenModal = () => setIsPostModalOpen(true)
+    const handleOpenModal = () => {
+      const { user, isAuthenticated: authed } = useAuthStore.getState()
+      if (!authed || !user) {
+        navigate("/login")
+        return
+      }
+      setIsPostModalOpen(true)
+    }
     const handleToggleMobileMenu = () => setIsMobileMenuOpen((prev) => !prev)
     const handleTabChange = (e: any) => {
       if (e.detail && (e.detail === "home" || e.detail === "communities" || e.detail === "people" || e.detail === "news")) {
@@ -415,7 +593,12 @@ export default function CommunityPage() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search)
       if (params.get("create") === "true") {
-        setIsPostModalOpen(true)
+        const { user, isAuthenticated: authed } = useAuthStore.getState()
+        if (!authed || !user) {
+          navigate("/login")
+        } else {
+          setIsPostModalOpen(true)
+        }
       }
       const tabParam = params.get("tab")
       if (tabParam === "home" || tabParam === "communities" || tabParam === "people" || tabParam === "news") {
@@ -430,14 +613,57 @@ export default function CommunityPage() {
     }
   }, [])
 
-  // Queries - Strictly fetching live data from Node.js Express backend & MongoDB
+  // Recommendation Algorithm State: "suggested" active by default
+  const [feedAlgorithmMode, setFeedAlgorithmMode] = useState<"suggested" | "latest">("suggested")
+  const [refreshSeed, setRefreshSeed] = useState<string>(() => Date.now().toString())
+  const [isRefreshingFeed, setIsRefreshingFeed] = useState(false)
+
+  // Interactive handler to refresh recommendations on demand
+  const handleRefreshFeed = () => {
+    setIsRefreshingFeed(true)
+    const newSeed = Date.now().toString()
+    setRefreshSeed(newSeed)
+    queryClient.invalidateQueries({ queryKey: ["community-posts"] })
+    setTimeout(() => setIsRefreshingFeed(false), 600)
+  }
+
+  // Queries - Algorithmic suggested feed on refresh & load, with latest fallback
   const { data: postsData, isLoading: isPostsLoading } = useQuery({
-    queryKey: ["community-posts"],
-    queryFn: () => communityService.getFeed(0, 50),
-    staleTime: 60_000,
+    queryKey: ["community-posts", feedAlgorithmMode, refreshSeed, feedFilter, rightSearchQuery],
+    queryFn: () => {
+      if (feedAlgorithmMode === "suggested") {
+        return communityService.getSuggestedFeed(0, 50, {
+          refreshSeed,
+          filter: feedFilter !== "all" ? feedFilter : undefined,
+          query: rightSearchQuery || undefined,
+        })
+      }
+      return communityService.getFeed(0, 50, {
+        query: rightSearchQuery || undefined,
+      })
+    },
+    staleTime: 0,
     refetchOnWindowFocus: false,
   })
   const posts: Post[] = postsData?.content ?? []
+  const topInterestTags = (postsData as any)?.topTags || []
+  const topPostTypes = (postsData as any)?.topPostTypes || []
+  const hasPersonalization = Boolean((postsData as any)?.hasPersonalization)
+
+  // Batch track impression for top displayed posts
+  useEffect(() => {
+    if (posts && posts.length > 0) {
+      const views = posts.slice(0, 10).map((p) => ({
+        postId: p.id,
+        activityType: "VIEW",
+        postType: p.postType,
+        hashtags: p.hashtags,
+        authorId: p.wqAuthorId,
+        communityId: p.communityId,
+      }))
+      communityService.trackBatchActivities(views)
+    }
+  }, [posts])
 
   // Synchronized posts published directly from Company Module
   const [companyModulePosts, setCompanyModulePosts] = useState<Post[]>(() => {
@@ -503,15 +729,22 @@ export default function CommunityPage() {
     }
   }, [queryClient])
 
-  // Combined pool of all posts (Company Module posts prepended to fetched posts)
+  // Combined pool of all posts (preserves algorithmic ranking for suggested mode)
   const allPostsPool: Post[] = useMemo(() => {
     const map = new Map<string, Post>()
-    companyModulePosts.forEach((p) => map.set(p.id, p))
-    posts.forEach((p) => {
-      if (!map.has(p.id)) map.set(p.id, p)
-    })
+    if (feedAlgorithmMode === "suggested") {
+      posts.forEach((p) => map.set(p.id, p))
+      companyModulePosts.forEach((p) => {
+        if (!map.has(p.id)) map.set(p.id, p)
+      })
+    } else {
+      companyModulePosts.forEach((p) => map.set(p.id, p))
+      posts.forEach((p) => {
+        if (!map.has(p.id)) map.set(p.id, p)
+      })
+    }
     return Array.from(map.values())
-  }, [companyModulePosts, posts])
+  }, [companyModulePosts, posts, feedAlgorithmMode])
 
   const { data: communitiesData } = useQuery({
     queryKey: ["community-hubs"],
@@ -525,13 +758,32 @@ export default function CommunityPage() {
     queryKey: ["community-members", peopleSubFilter, rightSearchQuery],
     queryFn: () =>
       communityService.getMembers(
-        peopleSubFilter === "all" ? undefined : peopleSubFilter === "founders" ? "FOUNDER" : "INVESTOR",
+        peopleSubFilter === "founders" ? "FOUNDER" : peopleSubFilter === "investors" ? "INVESTOR" : undefined,
         rightSearchQuery.trim() || undefined
       ),
     staleTime: 60_000,
     refetchOnWindowFocus: false,
   })
   const members: CommunityMember[] = membersData ?? []
+
+  const { data: myFollowersData = [] } = useQuery({
+    queryKey: ["community-my-followers", currentUser?.id],
+    queryFn: async () => {
+      if (!currentUser?.id) return []
+      const res = await nodeApi.get(`/follows/${encodeURIComponent(currentUser.id)}/followers`)
+      return (res.data?.data?.list || []) as Array<{ id: string; username?: string }>
+    },
+    enabled: Boolean(currentUser?.id && activeTab === "people"),
+    staleTime: 30_000,
+  })
+  const myFollowerIds = useMemo(() => {
+    const s = new Set<string>()
+    for (const f of myFollowersData) {
+      if (f.id) s.add(f.id)
+      if (f.username) s.add(f.username)
+    }
+    return s
+  }, [myFollowersData])
 
   const { data: notificationsData, isLoading: isNotificationsLoading } = useQuery({
     queryKey: ["community-notifications", notifFilter],
@@ -547,10 +799,58 @@ export default function CommunityPage() {
     onSuccess: () => {
       setPostContent("")
       setMediaUrlInput("")
+      setSelectedCommunityId("")
+      setSelectedVisibility("PUBLIC")
+      setCreatePostError(null)
       setIsPostModalOpen(false)
       queryClient.invalidateQueries({ queryKey: ["community-posts"] })
     },
+    onError: (err: any) => {
+      setCreatePostError(err?.response?.data?.message || err?.message || "Failed to publish post. Please try again.")
+    },
   })
+
+  const updatePostMutation = useMutation({
+    mutationFn: ({ postId, payload }: { postId: string; payload: any }) =>
+      communityService.updatePost(postId, payload),
+    onSuccess: () => {
+      setEditingPost(null)
+      setEditContent("")
+      setEditPostError(null)
+      queryClient.invalidateQueries({ queryKey: ["community-posts"] })
+    },
+    onError: (err: any) => {
+      setEditPostError(err?.response?.data?.message || err?.message || "Failed to update post.")
+    },
+  })
+
+  const deletePostMutation = useMutation({
+    mutationFn: (postId: string) => communityService.deletePost(postId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["community-posts"] })
+    },
+    onError: (err: any) => {
+      alert(err?.response?.data?.message || err?.message || "Failed to delete post.")
+    },
+  })
+
+  const handleEditPostSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!requireAuthOrRedirect()) return
+    if (!editingPost) return
+    if (!editContent.trim()) {
+      setEditPostError("Post content cannot be empty.")
+      return
+    }
+    setEditPostError(null)
+    updatePostMutation.mutate({
+      postId: editingPost.id,
+      payload: {
+        content: editContent.trim(),
+        visibility: editVisibility,
+      },
+    })
+  }
 
   const createCommunityMutation = useMutation({
     mutationFn: (payload: any) => communityService.createCommunity(payload),
@@ -558,23 +858,35 @@ export default function CommunityPage() {
       setIsCreateCommunityModalOpen(false)
       setCommName("")
       setCommDesc("")
+      setCreateCommunityError(null)
       queryClient.invalidateQueries({ queryKey: ["community-hubs"] })
       if (newComm?.id) {
         setJoinedCommunities((prev) => ({ ...prev, [newComm.id]: true }))
       }
     },
-    onError: () => {
-      const newId = `comm-custom-${Date.now()}`
-      setJoinedCommunities((prev) => ({ ...prev, [newId]: true }))
-      setIsCreateCommunityModalOpen(false)
-      setCommName("")
-      setCommDesc("")
+    onError: (err: any) => {
+      setCreateCommunityError(err?.response?.data?.message || err?.message || "Failed to create community hub.")
+    },
+  })
+
+  const deleteCommunityMutation = useMutation({
+    mutationFn: (commId: string) => communityService.deleteCommunity(commId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["community-hubs"] })
+    },
+    onError: (err: any) => {
+      alert(err?.response?.data?.message || err?.message || "Failed to delete community hub.")
     },
   })
 
   const handleCreateCommunitySubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!commName.trim()) return
+    if (!requireAuthOrRedirect()) return
+    if (!commName.trim()) {
+      setCreateCommunityError("Community hub name is required.")
+      return
+    }
+    setCreateCommunityError(null)
     createCommunityMutation.mutate({
       name: commName.trim(),
       description: commDesc.trim(),
@@ -594,6 +906,7 @@ export default function CommunityPage() {
   })
 
   const handleToggleLike = (postId: string, currentIsLiked: boolean) => {
+    if (!requireAuthOrRedirect()) return
     const isCurrentlyLiked = likedPostsMap[postId] !== undefined ? likedPostsMap[postId] : currentIsLiked
     const newIsLiked = !isCurrentlyLiked
 
@@ -603,24 +916,54 @@ export default function CommunityPage() {
       [postId]: (prev[postId] || 0) + (newIsLiked ? 1 : -1),
     }))
 
+    if (newIsLiked) {
+      const targetPost = allPostsPool.find((p) => p.id === postId)
+      communityService.trackActivity(postId, {
+        activityType: "LIKE",
+        postType: targetPost?.postType,
+        hashtags: targetPost?.hashtags,
+        authorId: targetPost?.wqAuthorId,
+        authorAccountType: targetPost?.authorAccountType,
+      })
+    }
+
     likeMutation.mutate({ postId, isLiked: isCurrentlyLiked })
   }
 
   const handleToggleBookmark = (postId: string, currentIsBookmarked: boolean) => {
+    if (!requireAuthOrRedirect()) return
     const isCurrentlyBookmarked = bookmarkedPostsMap[postId] !== undefined ? bookmarkedPostsMap[postId] : currentIsBookmarked
     const newIsBookmarked = !isCurrentlyBookmarked
 
     setBookmarkedPostsMap((prev) => ({ ...prev, [postId]: newIsBookmarked }))
+
+    if (newIsBookmarked) {
+      const targetPost = allPostsPool.find((p) => p.id === postId)
+      communityService.trackActivity(postId, {
+        activityType: "BOOKMARK",
+        postType: targetPost?.postType,
+        hashtags: targetPost?.hashtags,
+        authorId: targetPost?.wqAuthorId,
+        authorAccountType: targetPost?.authorAccountType,
+      })
+    }
+
     bookmarkMutation.mutate({ postId, isBookmarked: isCurrentlyBookmarked })
   }
 
   const handleCreatePostSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!postContent.trim()) return
+    if (!requireAuthOrRedirect()) return
+    if (!postContent.trim()) {
+      setCreatePostError("Please write something before publishing.")
+      return
+    }
+    setCreatePostError(null)
     createPostMutation.mutate({
       content: postContent.trim(),
       postType: selectedPostType,
       visibility: selectedVisibility,
+      communityId: selectedCommunityId || undefined,
       mediaUrls: mediaUrlInput ? [mediaUrlInput.trim()] : undefined,
     })
   }
@@ -634,6 +977,7 @@ export default function CommunityPage() {
   })
 
   const toggleJoinCommunity = (commId: string) => {
+    if (!requireAuthOrRedirect()) return
     const isCurrentlyJoined = Boolean(joinedCommunities[commId])
     setJoinedCommunities((prev) => ({ ...prev, [commId]: !isCurrentlyJoined }))
     joinCommunityMutation.mutate({ commId, isJoined: isCurrentlyJoined })
@@ -654,6 +998,7 @@ export default function CommunityPage() {
   })
 
   const markAllNotifsRead = () => {
+    if (!requireAuthOrRedirect()) return
     markAllNotifsMutation.mutate()
   }
 
@@ -701,109 +1046,9 @@ export default function CommunityPage() {
     retry: false,
   })
 
-  // Comprehensive verified fallback dispatches
-  const fallbackEcosystemNews: CorporateNews[] = useMemo(() => [
-    {
-      id: "news-1",
-      companyId: "c1",
-      companyName: "AeroFusion Technologies Ltd.",
-      ticker: "ZEPR",
-      logoColor: "#10b981",
-      category: "Regulatory & SEC",
-      title: "SEC Form 8-K Disclosure: Tier-1 Synthetic Aperture Radar Contract Executed",
-      snippet: "AeroFusion has formally registered definitive commercial delivery contracts for enterprise aerospace telemetry data clearing with federal and commercial allocators.",
-      sentiment: "BULLISH",
-      impactMetric: "+$14.2M ARR",
-      source: "SEC EDGAR / White-Quantex Wire",
-      readTime: "3 min read",
-      isActionRequired: false,
-      publishedAt: "10 mins ago",
-    },
-    {
-      id: "news-2",
-      companyId: "c2",
-      companyName: "OmniCognition Labs",
-      ticker: "OCGN",
-      logoColor: "#6366f1",
-      category: "Earnings & Capital",
-      title: "Q3 Institutional Shareholder Letter: Enterprise LLM Deployment Across 240 Nodes",
-      snippet: "Executive management reports 84% gross margins on private cluster inference deployments with net retention reaching 142% among accredited enterprise partners.",
-      sentiment: "POSITIVE",
-      impactMetric: "84% Margin",
-      source: "Bloomberg Terminal",
-      readTime: "4 min read",
-      isActionRequired: false,
-      publishedAt: "45 mins ago",
-    },
-    {
-      id: "news-3",
-      companyId: "c3",
-      companyName: "TeraFlow BioTech",
-      ticker: "TFLOW",
-      logoColor: "#ec4899",
-      category: "Technology & Patents",
-      title: "USPTO Grants Milestone Patent for High-Throughput Synthetic Protein Folding Pipeline",
-      snippet: "Statutory patent registration approved for algorithmic biomarker optimization, slashing clinical pre-validation cycles by 62%.",
-      sentiment: "BULLISH",
-      impactMetric: "Patent Granted",
-      source: "USPTO Registry / Reuters",
-      readTime: "2 min read",
-      isActionRequired: false,
-      publishedAt: "2 hours ago",
-    },
-    {
-      id: "news-4",
-      companyId: "c4",
-      companyName: "Vortex Spatial Systems",
-      ticker: "VRTX",
-      logoColor: "#8b5cf6",
-      category: "Partnerships",
-      title: "Vortex Spatial & Quantum Dynamics Announce Strategic Clearing Protocol",
-      snippet: "Joint venture protocol establishes verified secondary liquidity settlement across distributed satellite ground station assets.",
-      sentiment: "STRATEGIC",
-      impactMetric: "Joint Venture",
-      source: "Financial Times",
-      readTime: "5 min read",
-      isActionRequired: false,
-      publishedAt: "5 hours ago",
-    },
-    {
-      id: "news-5",
-      companyId: "c5",
-      companyName: "NovaGrid Energy Networks",
-      ticker: "GGRID",
-      logoColor: "#f59e0b",
-      category: "Dispatches",
-      title: "Delaware C-Corp Annual General Meeting Date Announced; Proxy Materials Issued",
-      snippet: "Shareholder voting opens for board reappointment and capital expenditure authorization for high-voltage energy storage installations.",
-      sentiment: "NEUTRAL",
-      impactMetric: "AGM Proxy",
-      source: "White-Quantex Wire",
-      readTime: "3 min read",
-      isActionRequired: true,
-      actionLabel: "View Proxy",
-      publishedAt: "8 hours ago",
-    },
-    {
-      id: "news-6",
-      companyId: "c6",
-      companyName: "QuantumMatrix Systems",
-      ticker: "QMAT",
-      logoColor: "#3b82f6",
-      category: "Earnings & Capital",
-      title: "Series B Institutional Syndicate Oversubscribed by 210% with Tier-1 Clearing",
-      snippet: "Lead partners confirm allocation closure at $180M post-money valuation, with secondary escrow deposits finalized in institutional custody.",
-      sentiment: "BULLISH",
-      impactMetric: "$35M Raised",
-      source: "PitchBook / White-Quantex Wire",
-      readTime: "4 min read",
-      isActionRequired: false,
-      publishedAt: "12 hours ago",
-    },
-  ], [])
-
+  // Filtered & Searchable Ecosystem News
   const newsList: CorporateNews[] = useMemo(() => {
-    const list = rawNews && rawNews.length > 0 ? rawNews : fallbackEcosystemNews
+    const list = rawNews && rawNews.length > 0 ? rawNews : []
     return list.filter((item) => {
       if (activeCompanyProfile?.ticker && item.ticker && item.ticker !== activeCompanyProfile.ticker) {
         return false
@@ -823,9 +1068,10 @@ export default function CommunityPage() {
       }
       return true
     })
-  }, [rawNews, fallbackEcosystemNews, activeCompanyProfile?.ticker, newsCategoryFilter, newsSearchQuery])
+  }, [rawNews, activeCompanyProfile?.ticker, newsCategoryFilter, newsSearchQuery])
 
   const toggleFollowCompany = (compKey: string) => {
+    if (!requireAuthOrRedirect()) return
     setFollowedCompanies((prev) => {
       const next = { ...prev, [compKey]: !prev[compKey] }
       try {
@@ -861,6 +1107,7 @@ export default function CommunityPage() {
   }
 
   const handleStartCompanyPost = () => {
+    if (!requireAuthOrRedirect()) return
     if (activeCompanyProfile?.ticker) {
       setPostContent((prev) => (prev ? `${prev} $${activeCompanyProfile.ticker} ` : `$${activeCompanyProfile.ticker} `))
     }
@@ -920,119 +1167,8 @@ export default function CommunityPage() {
 
   // ── Company-Specific Official Posts directly from Leadership & Legal ──
   const companyOfficialPosts: Post[] = useMemo(() => {
-    if (!activeCompanyProfile) return []
-    const c = activeCompanyProfile
-    const ceoName = c.ceo || "Dmitri Martinez"
-    const subInd = c.subIndustry?.toLowerCase() || c.sector.toLowerCase()
-
-    return [
-      {
-        id: `official-post-${c.id}-1`,
-        wqAuthorId: `author-${c.id}-corporate`,
-        author: {
-          wqUserId: `author-${c.id}-corporate`,
-          displayName: c.name,
-          username: c.ticker ? c.ticker.toLowerCase() : c.name.toLowerCase().replace(/[^a-z0-9]/g, ""),
-          headline: `Corporate Account • ${ceoName}, CEO`,
-          avatarUrl: "",
-          verificationLevel: (c.verificationLevel as any) || "PLATINUM",
-          authorAccountType: "COMPANY",
-          authorType: "COMPANY",
-          companyId: c.name,
-          ticker: c.ticker,
-        },
-        authorAccountType: "COMPANY",
-        authorType: "COMPANY",
-        companyId: c.name,
-        ticker: c.ticker,
-        content: `Excited to present our Q3 operational milestone for ${c.name} ($${c.ticker}). We successfully concluded commercial pilot trials across our ${subInd} architecture, demonstrating a 3.8x throughput increase with zero thermal downtime. Thank you to our Delaware syndicates and institutional partners on White Quantex.`,
-        mediaUrls: [],
-        postType: "UPDATE" as any,
-        visibility: "PUBLIC" as any,
-        communityName: `${c.sector} & Infrastructure Leaders`,
-        hashtags: [c.sector.replace(/[^a-zA-Z]/g, ""), "Milestone", c.ticker || "Tech"],
-        mentions: [c.ticker],
-        likesCount: 184,
-        commentsCount: 29,
-        sharesCount: 14,
-        bookmarksCount: 31,
-        isLiked: false,
-        isBookmarked: false,
-        createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
-        updatedAt: new Date(Date.now() - 2 * 86400000).toISOString(),
-      },
-      {
-        id: `official-post-${c.id}-2`,
-        wqAuthorId: `author-${c.id}-legal`,
-        author: {
-          wqUserId: `author-${c.id}-legal`,
-          displayName: c.name,
-          username: `${c.ticker.toLowerCase()}_legal`,
-          headline: `Corporate Governance & Regulatory Affairs`,
-          avatarUrl: "",
-          verificationLevel: "GOLD" as any,
-          authorAccountType: "COMPANY",
-          authorType: "COMPANY",
-          companyId: c.name,
-          ticker: c.ticker,
-        },
-        authorAccountType: "COMPANY",
-        authorType: "COMPANY",
-        companyId: c.name,
-        ticker: c.ticker,
-        content: `Official Statutory Notice: ${c.name} has submitted its updated Delaware statutory annual filing and secondary trading covenants. Verified accredited shareholders can review the updated 409A valuation schedule and unallocated option pool reserve details in the corporate data room.`,
-        mediaUrls: [],
-        postType: "UPDATE" as any,
-        visibility: "PUBLIC" as any,
-        communityName: "Delaware Statutory Corporate Issuers",
-        hashtags: ["DelawareCorp", "SECRegistry", "Governance", c.ticker],
-        mentions: [],
-        likesCount: 96,
-        commentsCount: 12,
-        sharesCount: 8,
-        bookmarksCount: 19,
-        isLiked: false,
-        isBookmarked: false,
-        createdAt: new Date(Date.now() - 5 * 86400000).toISOString(),
-        updatedAt: new Date(Date.now() - 5 * 86400000).toISOString(),
-      },
-      {
-        id: `official-post-${c.id}-3`,
-        wqAuthorId: `author-${c.id}-corporate`,
-        author: {
-          wqUserId: `author-${c.id}-corporate`,
-          displayName: c.name,
-          username: c.ticker ? c.ticker.toLowerCase() : c.name.toLowerCase().replace(/[^a-z0-9]/g, ""),
-          headline: `Corporate Account • Official Expansion Notice`,
-          avatarUrl: "",
-          verificationLevel: (c.verificationLevel as any) || "PLATINUM",
-          authorAccountType: "COMPANY",
-          authorType: "COMPANY",
-          companyId: c.name,
-          ticker: c.ticker,
-        },
-        authorAccountType: "COMPANY",
-        authorType: "COMPANY",
-        companyId: c.name,
-        ticker: c.ticker,
-        content: `Commercial expansion update: ${c.name} closed a multi-year enterprise compute & deployment contract with a Fortune 100 consortium. Our ARR run-rate has expanded past ${c.annualRevenue}, reflecting strong institutional demand for verified scalable execution.`,
-        mediaUrls: [],
-        postType: "UPDATE" as any,
-        visibility: "PUBLIC" as any,
-        communityName: `${c.sector} & Infrastructure Leaders`,
-        hashtags: ["ARR", "Growth", "VentureLiquidity", c.ticker],
-        mentions: [c.ticker],
-        likesCount: 242,
-        commentsCount: 38,
-        sharesCount: 21,
-        bookmarksCount: 45,
-        isLiked: false,
-        isBookmarked: false,
-        createdAt: new Date(Date.now() - 11 * 86400000).toISOString(),
-        updatedAt: new Date(Date.now() - 11 * 86400000).toISOString(),
-      },
-    ]
-  }, [activeCompanyProfile])
+    return []
+  }, [])
 
   // ── Company-Specific Followers List ──
   const companyFollowers = useMemo(() => {
@@ -1046,157 +1182,21 @@ export default function CommunityPage() {
         id: currentUser.id || "current-user",
         name: currentUser.displayName || "You",
         username: (currentUser.displayName || "you").toLowerCase().replace(/[^a-z0-9]/g, ""),
-        headline: "Accredited Private Market Investor",
-        role: "INVESTOR",
-        location: "Institutional Network",
-        avatar: "",
-        followersCount: 14,
-        followingCount: 38,
-        verificationLevel: currentUser.verificationLevel || "GOLD",
-        trustScore: currentUser.trustScore || 96,
+        headline: currentUser.headline || "Ecosystem Member",
+        role: currentUser.primaryRole || "MEMBER",
+        location: (authUser as any)?.location || "Global Network",
+        avatar: currentUser.avatarUrl || "",
+        followersCount: (authUser as any)?.followersCount ?? 0,
+        followingCount: Object.values(followedUsersMap).filter(Boolean).length,
+        verificationLevel: currentUser.verificationLevel || "NONE",
+        trustScore: currentUser.trustScore,
         isCurrentUser: true,
         badgeText: "You (Active Follower)",
       })
     }
 
-    // Curated high-conviction institutional & verified ecosystem followers
-    const ecosystemFollowers = [
-      {
-        id: `foll-${activeCompanyProfile.id}-1`,
-        name: "Elena Rostova",
-        username: "erostova",
-        headline: "General Partner @ Green Horizon Ventures",
-        role: "INVESTOR",
-        location: "San Francisco, CA",
-        avatar: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80",
-        followersCount: 3820,
-        followingCount: 412,
-        postsCount: 28,
-        verificationLevel: "PLATINUM",
-        trustScore: 99,
-        badgeText: "Lead Series-A Syndicate",
-        bio: `General Partner at Green Horizon Ventures leading Series A & B co-investment allocations in verified corporate issuers like ${activeCompanyProfile.name}. Focus on statutory cap table structuring, clean technology commercialization, and sovereign secondary liquidity.`,
-        sectors: ["Venture Capital", "CleanTech", "Energy Transition", "Secondary Markets"],
-        verifiedAccreditations: [
-          "SEC Rule 506(c) Qualified Institutional Buyer (QIB)",
-          "Delaware Series-A Syndicate Lead Signatory",
-          "White Quantex Sovereign Trust: Platinum Tier",
-          "ESG Statutory Reporting Oversight Officer",
-        ],
-      },
-      {
-        id: `foll-${activeCompanyProfile.id}-2`,
-        name: "Marcus Vance",
-        username: "mvance_quant",
-        headline: "Managing Director @ Apex CleanTech Syndicate",
-        role: "INVESTOR",
-        location: "New York, NY",
-        avatar: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80",
-        followersCount: 2450,
-        followingCount: 280,
-        postsCount: 19,
-        verificationLevel: "PLATINUM",
-        trustScore: 96,
-        badgeText: "Cap Table Shareholder",
-        bio: `Managing director structuring automated private secondary share transfers, escrow settlement covenants, and Delaware corporate governance for institutional LPs. Shareholder and strategic backer of ${activeCompanyProfile.name}.`,
-        sectors: ["Secondary Liquidity", "Energy Transition", "Asset Management", "Delaware Issuers"],
-        verifiedAccreditations: [
-          "Accredited Syndicate Manager (FINRA Registered)",
-          "Delaware Statutory Cap Table Shareholder",
-          "Automated Escrow Protocol Signatory",
-        ],
-      },
-      {
-        id: `foll-${activeCompanyProfile.id}-3`,
-        name: "Dr. Aris Thorne",
-        username: "aris_thorne",
-        headline: `Lead Infrastructure Architect & ${activeCompanyProfile.sector} Specialist`,
-        role: "FOUNDER",
-        location: "Boston, MA",
-        avatar: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80",
-        followersCount: 1890,
-        followingCount: 195,
-        postsCount: 24,
-        verificationLevel: "GOLD",
-        trustScore: 94,
-        badgeText: "Technical Advisor",
-        bio: `Senior systems architect and advisor specializing in high-reliability telemetry, autonomous grid interconnects, and machine-intelligence systems. Technical advisor to ${activeCompanyProfile.name}.`,
-        sectors: ["Industrial Architecture", "Clean Infrastructure", "Edge Compute", "Robotics"],
-        verifiedAccreditations: [
-          "Delaware Corporate Technical Advisory Board Member",
-          "White Quantex Gold Verified Founder & Architect",
-          "Statutory Patent & IP Assignee Verification",
-        ],
-      },
-      {
-        id: `foll-${activeCompanyProfile.id}-4`,
-        name: "Sarah Jenkins",
-        username: "sjenkins_vc",
-        headline: "Principal @ West Coast Climate Allocators",
-        role: "INVESTOR",
-        location: "San Diego, CA",
-        avatar: "https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=80",
-        followersCount: 1620,
-        followingCount: 310,
-        postsCount: 15,
-        verificationLevel: "GOLD",
-        trustScore: 92,
-        badgeText: "Secondary Allocator",
-        bio: `Principal investor allocating growth capital across private climate and secondary infrastructure. Direct syndicate participant in ${activeCompanyProfile.name} secondary rounds.`,
-        sectors: ["Climate Tech", "Secondary Allocations", "Growth Equity"],
-        verifiedAccreditations: [
-          "Qualified Institutional Investor (QII)",
-          "White Quantex Verified Secondary Allocator",
-        ],
-      },
-      {
-        id: `foll-${activeCompanyProfile.id}-5`,
-        name: "David Kim",
-        username: "davidkim_capital",
-        headline: "Quantitative Secondary Trading Lead",
-        role: "INVESTOR",
-        location: "Chicago, IL",
-        avatar: "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80",
-        followersCount: 940,
-        followingCount: 120,
-        postsCount: 12,
-        verificationLevel: "GOLD",
-        trustScore: 91,
-        badgeText: "Liquidity Provider",
-        bio: `Leading private secondary market-making and quantitative order routing for Delaware C-Corp private equities. Continuous liquidity provider for ${activeCompanyProfile.name}.`,
-        sectors: ["Market Making", "Algorithmic Clearing", "Secondary Trading"],
-        verifiedAccreditations: [
-          "Accredited Secondary Liquidity Provider",
-          "Automated ISO-20022 Clearing Node Signatory",
-        ],
-      },
-      {
-        id: `foll-${activeCompanyProfile.id}-6`,
-        name: "Amara Diallo",
-        username: "amara_global",
-        headline: "Infrastructure Angel & Cap Table Member",
-        role: "INVESTOR",
-        location: "London, UK",
-        avatar: "https://images.unsplash.com/photo-1580489944761-15a19d654956?w=150&auto=format&fit=crop&q=80",
-        followersCount: 4210,
-        followingCount: 520,
-        postsCount: 31,
-        verificationLevel: "PLATINUM",
-        trustScore: 98,
-        badgeText: "Cap Table Member",
-        bio: `Cross-border venture angel and early cap table participant. Active investor across European and US statutory issuers including ${activeCompanyProfile.name}.`,
-        sectors: ["Cross-Border Angel", "Enterprise Software", "Clean Energy", "Venture Syndicates"],
-        verifiedAccreditations: [
-          "Verified Cap Table Shareholder",
-          "White Quantex Platinum Trust Certified",
-        ],
-      },
-    ]
-
-    list.push(...ecosystemFollowers)
-
     if (members && members.length > 0) {
-      const additional = members.slice(0, 4).map((m) => ({
+      const additional = members.map((m) => ({
         ...m,
         badgeText: "Ecosystem Member",
       }))
@@ -1204,97 +1204,12 @@ export default function CommunityPage() {
     }
 
     return list
-  }, [activeCompanyProfile, isCompanyFollowed, currentUser, members])
+  }, [activeCompanyProfile, isCompanyFollowed, currentUser, members, authUser, followedUsersMap])
 
-  // ── Entities / Partners Followed by this Company (18 Following) ──
+  // ── Entities / Partners Followed by this Company ──
   const companyFollowing = useMemo(() => {
-    if (!activeCompanyProfile) return []
-
-    const sectorName = activeCompanyProfile.sector || "CleanTech"
-
-    return [
-      {
-        id: "flw-1",
-        name: "Delaware Division of Corporations & Registry",
-        category: "Regulatory & Statutory Registry",
-        location: "Dover, DE",
-        description: "Official Delaware corporate filing registry, statutory legal records, and 409A charter filings.",
-        avatarInitials: "DOC",
-        avatarColor: "bg-blue-600",
-        verificationLevel: "PLATINUM",
-      },
-      {
-        id: "flw-2",
-        name: "Green Horizon Ventures",
-        category: "Lead Venture Syndicate Partner",
-        location: "San Francisco, CA",
-        description: `Early-stage institutional lead capital partner specializing in verified ${sectorName} commercialization.`,
-        avatarInitials: "GHV",
-        avatarColor: "bg-emerald-600",
-        verificationLevel: "PLATINUM",
-      },
-      {
-        id: "flw-3",
-        name: "White Quantex Secondary Clearing Rail",
-        category: "Clearing & Settlement Protocol",
-        location: "New York, NY",
-        description: "ISO-20022 escrow settlement rail facilitating accredited private secondary share transfers.",
-        avatarInitials: "WQC",
-        avatarColor: "bg-slate-900",
-        verificationLevel: "PLATINUM",
-      },
-      {
-        id: "flw-4",
-        name: `${sectorName} & Infrastructure Leaders Hub`,
-        category: "Primary Sector Ecosystem Consortium",
-        location: "Global",
-        description: `Verified institutional working forum for founders, researchers, and syndicate managers in ${sectorName}.`,
-        avatarInitials: "SIL",
-        avatarColor: "bg-cyan-600",
-        verificationLevel: "PLATINUM",
-      },
-      {
-        id: "flw-5",
-        name: "Delaware Statutory Corporate Issuers Hub",
-        category: "Issuer Governance Hub",
-        location: "Wilmington, DE",
-        description: "Private secondary liquidity, corporate governance covenants, and verified cap table administration.",
-        avatarInitials: "DSC",
-        avatarColor: "bg-indigo-600",
-        verificationLevel: "GOLD",
-      },
-      {
-        id: "flw-6",
-        name: "Apex CleanTech Syndicate Consortium",
-        category: "Institutional Capital Group",
-        location: "Boston, MA",
-        description: "Accredited syndicate allocating growth compute and operational infrastructure across portfolio leaders.",
-        avatarInitials: "ACS",
-        avatarColor: "bg-amber-600",
-        verificationLevel: "PLATINUM",
-      },
-      {
-        id: "flw-7",
-        name: "Global Standards for Clean Industrial Transition",
-        category: "Regulatory Standards Organization",
-        location: "Zurich, Switzerland",
-        description: "Carbon verification, thermodynamic efficiency benchmarking, and corporate reporting covenants.",
-        avatarInitials: "GSI",
-        avatarColor: "bg-purple-600",
-        verificationLevel: "GOLD",
-      },
-      {
-        id: "flw-8",
-        name: "Silicon Valley Compute & Infrastructure Rail",
-        category: "Technology Deployment Partner",
-        location: "Palo Alto, CA",
-        description: "High-throughput industrial compute cluster providing verified low-latency data room integrations.",
-        avatarInitials: "SVC",
-        avatarColor: "bg-rose-600",
-        verificationLevel: "GOLD",
-      },
-    ]
-  }, [activeCompanyProfile])
+    return []
+  }, [])
 
   const filteredPosts = useMemo(() => {
     let pool: Post[] = allPostsPool
@@ -1468,7 +1383,10 @@ export default function CommunityPage() {
 
           <Button
             size="sm"
-            onClick={() => setIsPostModalOpen(true)}
+            onClick={() => {
+              if (!requireAuthOrRedirect()) return
+              setIsPostModalOpen(true)
+            }}
             className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-full h-8 px-3.5 flex items-center gap-1.5 cursor-pointer shadow-sm transition-all duration-300"
           >
             <PlusSquare className="h-3.5 w-3.5 text-white" /> + Post
@@ -1644,7 +1562,10 @@ export default function CommunityPage() {
               </button>
 
               <button
-                onClick={() => setIsCreateCommunityModalOpen(true)}
+                onClick={() => {
+                  if (!requireAuthOrRedirect()) return
+                  setIsCreateCommunityModalOpen(true)
+                }}
                 title="Start a Community"
                 className={cn(
                   "w-full flex items-center text-[13.5px] font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-zinc-800/80 transition-colors cursor-pointer",
@@ -1711,21 +1632,37 @@ export default function CommunityPage() {
           {/* MOBILE TOP SEARCH BAR */}
           <div
             className={cn(
-              "md:hidden p-3 border-b border-slate-200 dark:border-zinc-800 bg-white/95 dark:bg-[#060809]/95 backdrop-blur-md sticky top-0 z-20 shrink-0 shadow-xs transition-all duration-300 ease-in-out transform",
+              "md:hidden bg-white/95 dark:bg-[#060809]/95 backdrop-blur-md sticky top-0 z-20 shrink-0 shadow-xs transition-all duration-300 ease-in-out overflow-hidden",
               isSearchVisibleMobile
-                ? "translate-y-0 opacity-100"
-                : "-translate-y-full opacity-0 pointer-events-none"
+                ? "max-h-20 p-3 border-b border-slate-200 dark:border-zinc-800 translate-y-0 opacity-100"
+                : "max-h-0 p-0 border-b-0 -translate-y-full opacity-0 pointer-events-none"
             )}
           >
-            <div className="flex items-center h-9 rounded-full border border-slate-200 dark:border-zinc-800 bg-slate-100/90 dark:bg-zinc-900/90 px-3.5 gap-2 shadow-xs">
-              <Search className="h-4 w-4 text-slate-400 shrink-0" />
-              <input
-                type="text"
-                placeholder="Search posts & people..."
-                value={rightSearchQuery}
-                onChange={(e) => setRightSearchQuery(e.target.value)}
-                className="w-full text-xs bg-transparent border-none outline-none text-slate-900 dark:text-white placeholder:text-slate-400 p-0 font-medium"
-              />
+            <div className="flex items-center gap-2">
+              <div className="flex-1 flex items-center h-9 rounded-full border border-slate-200 dark:border-zinc-800 bg-slate-100/90 dark:bg-zinc-900/90 px-3.5 gap-2 shadow-xs">
+                <Search className="h-4 w-4 text-slate-400 shrink-0" />
+                <input
+                  type="text"
+                  placeholder="Search posts & people..."
+                  value={rightSearchQuery}
+                  onChange={(e) => setRightSearchQuery(e.target.value)}
+                  className="w-full text-xs bg-transparent border-none outline-none text-slate-900 dark:text-white placeholder:text-slate-400 p-0 font-medium"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isAuthenticated || !currentUser?.id) {
+                    navigate("/login")
+                    return
+                  }
+                  setIsPostModalOpen(true)
+                }}
+                className="h-9 px-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-xs cursor-pointer active:scale-95 transition-all"
+              >
+                <PlusSquare className="h-3.5 w-3.5" />
+                <span>Post</span>
+              </button>
             </div>
           </div>
 
@@ -1766,7 +1703,10 @@ export default function CommunityPage() {
                   </div>
                   <Button
                     size="sm"
-                    onClick={() => setIsCreateCommunityModalOpen(true)}
+                    onClick={() => {
+                      if (!requireAuthOrRedirect()) return
+                      setIsCreateCommunityModalOpen(true)
+                    }}
                     className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-[8px] h-8 px-3 cursor-pointer shrink-0 flex items-center gap-1.5 shadow-sm"
                   >
                     <PlusSquare className="h-3.5 w-3.5" /> + Create Hub
@@ -1775,8 +1715,15 @@ export default function CommunityPage() {
               </div>
 
               {communities.filter((comm: any) => {
-                if (communitySubFilter === "my_communities" && !joinedCommunities[comm.id]) {
-                  return false
+                if (communitySubFilter === "my_communities") {
+                  const isOwner = Boolean(
+                    currentUser?.id &&
+                    (comm.createdBy === currentUser.id ||
+                      comm.ownerId === currentUser.id ||
+                      comm.isOwner)
+                  )
+                  const isJoined = Boolean(joinedCommunities[comm.id] || comm.isJoined)
+                  if (!isOwner && !isJoined) return false
                 }
                 if (!rightSearchQuery.trim()) return true
                 return (
@@ -1788,7 +1735,7 @@ export default function CommunityPage() {
                   <Users className="h-8 w-8 mx-auto text-slate-400" />
                   <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
                     {communitySubFilter === "my_communities"
-                      ? "You haven't joined any community hubs yet."
+                      ? "You haven't created or joined any community hubs yet."
                       : "No community hubs found matching your search."}
                   </p>
                   {communitySubFilter === "my_communities" ? (
@@ -1805,8 +1752,15 @@ export default function CommunityPage() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {communities.filter((comm: any) => {
-                    if (communitySubFilter === "my_communities" && !joinedCommunities[comm.id]) {
-                      return false
+                    if (communitySubFilter === "my_communities") {
+                      const isOwner = Boolean(
+                        currentUser?.id &&
+                        (comm.createdBy === currentUser.id ||
+                          comm.ownerId === currentUser.id ||
+                          comm.isOwner)
+                      )
+                      const isJoined = Boolean(joinedCommunities[comm.id] || comm.isJoined)
+                      if (!isOwner && !isJoined) return false
                     }
                     if (!rightSearchQuery.trim()) return true
                     return (
@@ -1814,7 +1768,20 @@ export default function CommunityPage() {
                       comm.description?.toLowerCase().includes(rightSearchQuery.toLowerCase())
                     )
                   }).map((comm: any) => {
-                    const isJoined = Boolean(joinedCommunities[comm.id])
+                    const isOwner = Boolean(
+                      currentUser?.id &&
+                      (comm.createdBy === currentUser.id ||
+                        comm.ownerId === currentUser.id ||
+                        comm.isOwner)
+                    )
+                    const isJoined = Boolean(joinedCommunities[comm.id] || comm.isJoined)
+                    const canAccessHub = Boolean(
+                      !comm.isPrivate || isOwner || isJoined || comm.hasAccess
+                    )
+                    const ownerDisplayName = isOwner
+                      ? `${currentUser.displayName || "You"} (You)`
+                      : comm.ownerName || "Community Lead"
+
                     return (
                       <Card key={comm.id} className="rounded-[10px] border-slate-200 dark:border-zinc-800 bg-white/90 dark:bg-[#121212] p-4 flex flex-col justify-between space-y-3 hover:border-emerald-500/40 transition-colors shadow-xs">
                         <div className="space-y-2">
@@ -1822,31 +1789,132 @@ export default function CommunityPage() {
                             <div className="h-9 w-9 rounded-[8px] bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-white flex items-center justify-center font-bold text-sm shrink-0">
                               <Users className="h-5 w-5 text-slate-700 dark:text-white" />
                             </div>
-                            <Badge className="text-[10px] bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-slate-300 border-none font-semibold">
-                              {formatNumber(comm.memberCount || comm.membersCount || 1000)} Members
-                            </Badge>
+                            <div className="flex items-center gap-1.5">
+                              {isOwner && (
+                                <Badge className="text-[10px] bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 font-extrabold uppercase">
+                                  Owner
+                                </Badge>
+                              )}
+                              <Badge className="text-[10px] bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-slate-300 border-none font-semibold">
+                                {formatNumber(comm.memberCount || comm.membersCount || 1)} Members
+                              </Badge>
+                            </div>
                           </div>
                           <div>
-                            <h4 className="text-xs font-bold text-slate-900 dark:text-white">{comm.name}</h4>
+                            <div className="flex items-center justify-between gap-1">
+                              <h4
+                                onClick={() => navigate(`/community/${comm.slug || comm.id}`)}
+                                className="text-xs font-bold text-slate-900 dark:text-white hover:text-emerald-500 cursor-pointer transition-colors"
+                              >
+                                {comm.name}
+                              </h4>
+                              {comm.isPrivate && (
+                                <Badge variant="outline" className="text-[9px] bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30 font-bold py-0 gap-0.5">
+                                  <Lock className="h-2 w-2" /> Private
+                                </Badge>
+                              )}
+                            </div>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">{comm.description}</p>
+                            
+                            {/* Hub Owner & Creation Metadata */}
+                            <div className="flex items-center gap-1.5 mt-2.5 text-[10px] text-slate-400 flex-wrap">
+                              <span className="flex items-center gap-1">
+                                <User className="h-3 w-3 text-slate-400" />
+                                <span>Owner: <strong className="text-slate-700 dark:text-slate-300">{ownerDisplayName}</strong></span>
+                              </span>
+                              {comm.createdAt && (
+                                <>
+                                  <span className="text-slate-300 dark:text-zinc-700">•</span>
+                                  <span>Created {new Date(comm.createdAt).toLocaleDateString()}</span>
+                                </>
+                              )}
+                            </div>
                           </div>
                         </div>
 
-                        <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between">
-                          <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">Community Hub</span>
-                          <Button
-                            size="sm"
-                            variant={isJoined ? "outline" : "default"}
-                            onClick={() => toggleJoinCommunity(comm.id)}
-                            className={cn(
-                              "h-7 px-3 text-[11px] font-bold rounded-[8px] cursor-pointer",
-                              isJoined
-                                ? "border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-slate-300"
-                                : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                        <div className="pt-2 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-medium text-slate-400 uppercase tracking-wider">
+                              {comm.categories?.[0] || "Community Hub"}
+                            </span>
+                            {isOwner && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!requireAuthOrRedirect()) return
+                                  if (confirm(`Are you sure you want to delete '${comm.name}'? This cannot be undone.`)) {
+                                    deleteCommunityMutation.mutate(comm.id)
+                                  }
+                                }}
+                                className="text-[10px] font-bold text-rose-500 hover:text-rose-600 dark:hover:text-rose-400 flex items-center gap-1 cursor-pointer p-0.5"
+                                title="Delete Hub (Owner Only)"
+                              >
+                                <Trash2 className="h-3 w-3" /> Delete
+                              </button>
                             )}
-                          >
-                            {isJoined ? "Joined" : "+ Join Hub"}
-                          </Button>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {canAccessHub ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => navigate(`/community/${comm.slug || comm.id}`)}
+                                  className="h-7 px-2.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 rounded-[8px] cursor-pointer flex items-center gap-1"
+                                  title="Open WhatsApp-style group chat"
+                                >
+                                  <MessageSquare className="h-3 w-3" /> Group Chat
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant={isJoined || isOwner ? "outline" : "default"}
+                                  onClick={() => {
+                                    if (!isOwner) {
+                                      toggleJoinCommunity(comm.id)
+                                    }
+                                  }}
+                                  className={cn(
+                                    "h-7 px-3 text-[11px] font-bold rounded-[8px] cursor-pointer",
+                                    isOwner
+                                      ? "border-amber-500/30 text-amber-600 dark:text-amber-400 bg-amber-500/5 cursor-default"
+                                      : isJoined
+                                      ? "border-slate-200 dark:border-zinc-800 text-slate-700 dark:text-slate-300"
+                                      : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                                  )}
+                                >
+                                  {isOwner ? "Owner" : isJoined ? "Joined" : "+ Join Hub"}
+                                </Button>
+                              </>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant={comm.hasPendingJoinRequest ? "outline" : "default"}
+                                onClick={async () => {
+                                  if (!requireAuthOrRedirect()) return
+                                  try {
+                                    if (comm.hasPendingJoinRequest) {
+                                      await communityService.cancelJoinRequest(comm.id)
+                                    } else {
+                                      await communityService.requestToJoinCommunity(comm.id)
+                                    }
+                                    queryClient.invalidateQueries({ queryKey: ["community-hubs"] })
+                                  } catch (err) {
+                                    console.error("Join request error:", err)
+                                  }
+                                }}
+                                className={cn(
+                                  "h-7 px-3 text-[11px] font-bold rounded-[8px] cursor-pointer flex items-center gap-1",
+                                  comm.hasPendingJoinRequest
+                                    ? "border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20"
+                                    : "bg-slate-900 hover:bg-slate-800 text-white dark:bg-white dark:text-black dark:hover:bg-slate-200"
+                                )}
+                                title={comm.hasPendingJoinRequest ? "Click to cancel join request" : "Send join request to community moderators"}
+                              >
+                                <Lock className="h-3 w-3" />
+                                {comm.hasPendingJoinRequest ? "Request Pending" : "Request to Join"}
+                              </Button>
+                            )}
+                          </div>
                         </div>
                       </Card>
                     )
@@ -1862,44 +1930,33 @@ export default function CommunityPage() {
                     <UserCheck className="h-4 w-4 text-slate-700 dark:text-white" /> Ecosystem People & Network
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Connect with verified founders, investors, and startup leaders.
+                    Connect with verified members of the White Quantex ecosystem.
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    onClick={() => setPeopleSubFilter("all")}
-                    className={cn(
-                      "px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer border",
-                      peopleSubFilter === "all"
-                        ? "bg-[#10B981] text-white border-[#10B981]"
-                        : "bg-white text-slate-700 dark:bg-zinc-900 dark:text-slate-300 border-slate-200 dark:border-zinc-800 hover:border-[#10B981]"
-                    )}
-                  >
-                    All People
-                  </button>
-                  <button
-                    onClick={() => setPeopleSubFilter("founders")}
-                    className={cn(
-                      "px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer border",
-                      peopleSubFilter === "founders"
-                        ? "bg-[#10B981] text-white border-[#10B981]"
-                        : "bg-white text-slate-700 dark:bg-zinc-900 dark:text-slate-300 border-slate-200 dark:border-zinc-800 hover:border-[#10B981]"
-                    )}
-                  >
-                    Founders
-                  </button>
-                  <button
-                    onClick={() => setPeopleSubFilter("investors")}
-                    className={cn(
-                      "px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer border",
-                      peopleSubFilter === "investors"
-                        ? "bg-[#10B981] text-white border-[#10B981]"
-                        : "bg-white text-slate-700 dark:bg-zinc-900 dark:text-slate-300 border-slate-200 dark:border-zinc-800 hover:border-[#10B981]"
-                    )}
-                  >
-                    Investors
-                  </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {(
+                    [
+                      { key: "all", label: "All Members" },
+                      { key: "following", label: "Following" },
+                      { key: "followers", label: "Followers" },
+                      { key: "founders", label: "Founders" },
+                      { key: "investors", label: "Investors" },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      onClick={() => setPeopleSubFilter(item.key)}
+                      className={cn(
+                        "px-3 py-1 rounded-full text-xs font-bold transition-all cursor-pointer border",
+                        peopleSubFilter === item.key
+                          ? "bg-[#10B981] text-white border-[#10B981]"
+                          : "bg-white dark:bg-zinc-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-zinc-800 hover:border-emerald-500/40"
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -1908,20 +1965,104 @@ export default function CommunityPage() {
                   <div className="col-span-full py-12 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
                     <Sparkles className="h-4 w-4 animate-spin text-slate-700 dark:text-white" /> Loading ecosystem members...
                   </div>
-                ) : members.length === 0 ? (
+                ) : members.filter((person) => {
+                  const isSelf = Boolean(
+                    (currentUser?.id && (person.id === currentUser.id || person.wqUserId === currentUser.id)) ||
+                    (currentUserDisplayName && person.name && currentUserDisplayName.toLowerCase().trim() === person.name.toLowerCase().trim()) ||
+                    (currentUser.username && person.username && currentUser.username.toLowerCase().trim() === person.username.toLowerCase().trim())
+                  )
+                  if (isSelf) return false
+                  if (peopleSubFilter === "following") {
+                    return Boolean(
+                      followedUsersMap[person.id] ||
+                      (person.wqUserId && followedUsersMap[person.wqUserId]) ||
+                      (person.username && followedUsersMap[person.username])
+                    )
+                  }
+                  if (peopleSubFilter === "followers") {
+                    return Boolean(
+                      myFollowerIds.has(person.id) ||
+                      (person.wqUserId && myFollowerIds.has(person.wqUserId)) ||
+                      (person.username && myFollowerIds.has(person.username))
+                    )
+                  }
+                  return true
+                }).length === 0 ? (
                   <div className="col-span-full py-12 text-center text-xs text-slate-500">
-                    No members found matching your search.
+                    No members found matching your filter.
                   </div>
                 ) : (
-                  members.map((person, i) => (
-                    <div key={person.id}>
-                      {person.role === "FOUNDER" ? (
-                        <FounderCard founder={{ ...person, avatarUrl: person.avatar || person.avatarUrl }} index={i} />
-                      ) : (
-                        <InvestorCard investor={{ ...person, avatarUrl: person.avatar || person.avatarUrl }} index={i} />
-                      )}
-                    </div>
-                  ))
+                  members
+                    .filter((person) => {
+                      const isSelf = Boolean(
+                        (currentUser?.id && (person.id === currentUser.id || person.wqUserId === currentUser.id)) ||
+                        (currentUserDisplayName && person.name && currentUserDisplayName.toLowerCase().trim() === person.name.toLowerCase().trim()) ||
+                        (currentUser.username && person.username && currentUser.username.toLowerCase().trim() === person.username.toLowerCase().trim())
+                      )
+                      if (isSelf) return false
+                      if (peopleSubFilter === "following") {
+                        return Boolean(
+                          followedUsersMap[person.id] ||
+                          (person.wqUserId && followedUsersMap[person.wqUserId]) ||
+                          (person.username && followedUsersMap[person.username])
+                        )
+                      }
+                      if (peopleSubFilter === "followers") {
+                        return Boolean(
+                          myFollowerIds.has(person.id) ||
+                          (person.wqUserId && myFollowerIds.has(person.wqUserId)) ||
+                          (person.username && myFollowerIds.has(person.username))
+                        )
+                      }
+                      return true
+                    })
+                    .map((person, i) => {
+                    const isUserFollowed = Boolean(
+                      followedUsersMap[person.id] ||
+                      (person.wqUserId && followedUsersMap[person.wqUserId]) ||
+                      (person.username && followedUsersMap[person.username])
+                    )
+                    const isThisCurrentUser = Boolean(
+                      (currentUser?.id && (person.id === currentUser.id || person.wqUserId === currentUser.id)) ||
+                      (currentUserDisplayName && person.name && currentUserDisplayName.toLowerCase().trim() === person.name.toLowerCase().trim()) ||
+                      (currentUser.username && person.username && currentUser.username.toLowerCase().trim() === person.username.toLowerCase().trim())
+                    )
+                    const adjustedFollowers = (person.followersCount || 0) + (!isThisCurrentUser && isUserFollowed && (person.followersCount || 0) === 0 ? 1 : 0)
+
+                    const handleInspectPerson = () => {
+                      navigate(`/profile/${encodeURIComponent(person.username || person.id || person.wqUserId || "member")}`)
+                    }
+
+                    return (
+                      <div key={person.id}>
+                        {person.role === "FOUNDER" ? (
+                          <FounderCard
+                            founder={{
+                              ...person,
+                              avatarUrl: person.avatar || person.avatarUrl,
+                              followersCount: adjustedFollowers,
+                            }}
+                            index={i}
+                            isFollowing={isUserFollowed}
+                            onToggleFollow={() => toggleFollowUser(person.id || person.wqUserId || person.username)}
+                            onCardClick={handleInspectPerson}
+                          />
+                        ) : (
+                          <InvestorCard
+                            investor={{
+                              ...person,
+                              avatarUrl: person.avatar || person.avatarUrl,
+                              followersCount: adjustedFollowers,
+                            }}
+                            index={i}
+                            isFollowing={isUserFollowed}
+                            onToggleFollow={() => toggleFollowUser(person.id || person.wqUserId || person.username)}
+                            onCardClick={handleInspectPerson}
+                          />
+                        )}
+                      </div>
+                    )
+                  })
                 )}
               </div>
             </div>
@@ -2146,6 +2287,7 @@ export default function CommunityPage() {
                           <div className="flex items-center gap-1.5 text-slate-400">
                             <button
                               onClick={() => {
+                                if (!requireAuthOrRedirect()) return
                                 setBookmarkedNews((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
                               }}
                               title={isBookmarked ? "Remove Bookmark" : "Bookmark Story"}
@@ -2161,6 +2303,7 @@ export default function CommunityPage() {
 
                             <button
                               onClick={() => {
+                                if (!requireAuthOrRedirect()) return
                                 if (typeof window !== "undefined") {
                                   navigator.clipboard.writeText(`${window.location.origin}/community?tab=news#${item.id}`)
                                   setCopiedNewsId(item.id)
@@ -2627,7 +2770,7 @@ export default function CommunityPage() {
                       return (
                         <Card
                           key={person.id}
-                          onClick={() => setInspectedMember(person)}
+                          onClick={() => navigate(`/profile/${encodeURIComponent(person.username || person.id)}`)}
                           className="rounded-[12px] border border-slate-200 dark:border-zinc-800 bg-white/90 dark:bg-[#121212] p-4 flex flex-col justify-between space-y-3 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 hover:shadow-md transition-all shadow-xs cursor-pointer group"
                         >
                           <div className="flex items-start justify-between gap-3">
@@ -2742,7 +2885,7 @@ export default function CommunityPage() {
                       return (
                         <Card
                           key={entity.id}
-                          onClick={() => setInspectedMember(entity)}
+                          onClick={() => navigate(`/profile/${encodeURIComponent(entity.username || entity.id || entity.name)}`)}
                           className="rounded-[12px] border border-slate-200 dark:border-zinc-800 bg-white/90 dark:bg-[#121212] p-4 flex flex-col justify-between space-y-3 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 transition-all shadow-xs cursor-pointer group"
                         >
                           <div className="flex items-start justify-between gap-3">
@@ -3013,8 +3156,54 @@ export default function CommunityPage() {
                   const isOfficial = post.id.startsWith("official-post-")
                   const isCompany = isCompanyAccountPost(post)
                   const isVenture = isVentureAccountPost(post)
-                  const accountDisplayName = resolvePostAccountName(post)
-                  const avatarInitials = resolvePostAvatarInitials(post, accountDisplayName)
+                  const isAuthor = Boolean(
+                    post.isAuthor ||
+                    (currentUser?.id && (
+                      post.wqAuthorId === currentUser.id ||
+                      post.author?.id === currentUser.id ||
+                      post.author?.wqUserId === currentUser.id
+                    )) ||
+                    (currentUser?.wqUserId && (
+                      post.wqAuthorId === currentUser.wqUserId ||
+                      post.author?.id === currentUser.wqUserId ||
+                      post.author?.wqUserId === currentUser.wqUserId
+                    )) ||
+                    (currentUser?.username && (
+                      (post as any).authorUsername === currentUser.username ||
+                      post.author?.username === currentUser.username
+                    )) ||
+                    (authUser?.id && (
+                      post.wqAuthorId === authUser.id ||
+                      post.author?.id === authUser.id ||
+                      post.author?.wqUserId === authUser.id
+                    )) ||
+                    ((authUser as any)?.wqUserId && (
+                      post.wqAuthorId === (authUser as any).wqUserId ||
+                      post.author?.id === (authUser as any).wqUserId ||
+                      post.author?.wqUserId === (authUser as any).wqUserId
+                    )) ||
+                    (authUser?.username && (
+                      (post as any).authorUsername === authUser.username ||
+                      post.author?.username === authUser.username
+                    ))
+                  )
+
+                  const defaultAccountName = resolvePostAccountName(post)
+                  const accountDisplayName = (isAuthor && currentUser?.displayName && !isCompany && !isVenture)
+                    ? currentUser.displayName
+                    : defaultAccountName
+
+                  const accountHeadline = (isAuthor && currentUser?.headline && !isCompany && !isVenture)
+                    ? currentUser.headline
+                    : (post.author?.headline || (post as any).authorHeadline || (isCompany ? `Corporate Issuer • $${post.ticker || "WQ"}` : isVenture ? "Venture Capital Partner" : "Ecosystem Member"))
+
+                  const accountAvatarUrl = (isAuthor && currentUser?.avatarUrl && !isCompany && !isVenture)
+                    ? currentUser.avatarUrl
+                    : (post.author?.avatarUrl || (post as any).authorAvatarUrl)
+
+                  const avatarInitials = (isAuthor && !isCompany && !isVenture)
+                    ? getInitials(accountDisplayName)
+                    : resolvePostAvatarInitials(post, accountDisplayName)
 
                   return (
                     <Card key={post.id} className="rounded-none sm:rounded-[14px] border-x-0 border-t-0 border-b border-slate-200 dark:border-white/20 sm:dark:border-zinc-800/80 bg-transparent sm:bg-white/70 dark:sm:bg-[#121618]/70 backdrop-blur-xl shadow-none sm:shadow-[0_8px_32px_0_rgba(0,0,0,0.04)] dark:sm:shadow-[0_8px_32px_0_rgba(0,0,0,0.25)] hover:border-emerald-500/40 transition-all duration-300 mb-0 sm:mb-4">
@@ -3024,33 +3213,87 @@ export default function CommunityPage() {
                         <div className="flex items-start justify-between gap-3">
                           <div
                             onClick={() => {
+                              communityService.trackActivity(post.id, {
+                                activityType: "PROFILE_VIEW",
+                                authorId: post.wqAuthorId,
+                                postType: post.postType,
+                                hashtags: post.hashtags,
+                              })
                               const authorObj = (post.author || {}) as any
                               const postAny = post as any
-                              setInspectedMember({
-                                id: authorObj.id || post.wqAuthorId || `auth-${post.id}`,
-                                name: accountDisplayName,
-                                username: post.ticker ? post.ticker.toLowerCase() : accountDisplayName.toLowerCase().replace(/[^a-z0-9]/g, ""),
-                                headline: authorObj.headline || postAny.authorHeadline || `${isCompany ? "Corporate Account" : isVenture ? "Venture Syndicate Account" : "Ecosystem Member"}`,
-                                role: authorObj.role || (isVenture ? "INVESTOR" : isCompany ? "COMPANY" : "FOUNDER"),
-                                location: authorObj.location || "San Francisco, CA",
-                                avatar: authorObj.avatarUrl || postAny.authorAvatarUrl,
-                                avatarInitials: avatarInitials,
-                                followersCount: authorObj.followersCount || 3420,
-                                followingCount: authorObj.followingCount || 280,
-                                postsCount: authorObj.postsCount || 18,
-                                verificationLevel: authorObj.verificationLevel || postAny.authorVerificationLevel || "GOLD",
-                                trustScore: authorObj.trustScore || 96,
-                                badgeText: isCompany ? "Corporate Issuer" : isVenture ? "Venture Syndicate Lead" : "Ecosystem Member",
-                                companyId: accountDisplayName,
-                                ticker: post.ticker,
+                              const authorId = authorObj.id || post.wqAuthorId || post.author?.wqUserId
+
+                              // Find all posts authored by this account in the current feed pool
+                              const authorPosts = allPostsPool.filter((p: any) => {
+                                const pAuthorId = p.author?.id || p.author?.wqUserId || p.wqAuthorId
+                                if (authorId && pAuthorId) {
+                                  return pAuthorId === authorId
+                                }
+                                const pAuthorName = p.author?.displayName || p.author?.name
+                                return accountDisplayName && pAuthorName === accountDisplayName
                               })
+
+                              // Build real dispatches matching this user's posts
+                              const realDispatches = (authorPosts.length > 0 ? authorPosts : [post]).map((p: any) => ({
+                                id: p.id,
+                                content: p.content,
+                                timestamp: p.timestamp || "Recently",
+                                likesCount: p.likesCount || 0,
+                                commentsCount: p.commentsCount || 0,
+                                tag: p.tags?.[0] || p.category || (p.visibility === "PROTECTED" ? "Protected" : p.visibility === "PRIVATE" ? "Private" : "Public"),
+                              }))
+
+                              const KNOWN_AUTHOR_MAP: Record<string, string> = {
+                                "wq-user-elena-voss": "elenavoss",
+                                "wq-user-marcus-klein": "marcusklein",
+                                "wq-user-aris-thorne": "aristhorne",
+                                "wq-user-vikram-seth": "vikramseth",
+                                "wq-user-sarah-chen": "sarahchen",
+                                "wq-user-david-kim": "davidkim",
+                                "wq-user-alexander-vance": "alexandervance",
+                                "wq-user-claire-dupont": "clairedupont",
+                              }
+
+                              const matchedMember = members.find((m) =>
+                                (authorId && (m.id === authorId || m.wqUserId === authorId)) ||
+                                (authorObj.username && m.username?.toLowerCase() === authorObj.username?.toLowerCase()) ||
+                                (accountDisplayName && m.name?.toLowerCase() === accountDisplayName.toLowerCase())
+                              )
+
+                              const isActuallyCurrentUser = Boolean(
+                                isAuthor ||
+                                (currentUser?.id && (authorId === currentUser.id || authorId === (authUser as any)?.wqUserId)) ||
+                                (currentUserDisplayName && accountDisplayName && currentUserDisplayName.toLowerCase().trim() === accountDisplayName.toLowerCase().trim()) ||
+                                (currentUser.username && authorObj.username && currentUser.username.toLowerCase().trim() === authorObj.username.toLowerCase().trim()) ||
+                                (accountDisplayName && accountDisplayName.toLowerCase().includes("dharaneesh") && currentUserDisplayName?.toLowerCase().includes("dharaneesh"))
+                              )
+
+                              const isTargetFollowed = Boolean(
+                                followedUsersMap[authorId] ||
+                                (matchedMember && followedUsersMap[matchedMember.id]) ||
+                                (authorObj.username && followedUsersMap[authorObj.username])
+                              )
+
+                              const targetUsername = isActuallyCurrentUser && currentUser.username
+                                ? currentUser.username
+                                : (
+                                    (authorId && KNOWN_AUTHOR_MAP[authorId]) ||
+                                    (post.wqAuthorId && KNOWN_AUTHOR_MAP[post.wqAuthorId]) ||
+                                    matchedMember?.username ||
+                                    (post.author?.username && post.author.username !== "user" ? post.author.username : null) ||
+                                    (authorObj.username && authorObj.username !== "user" ? authorObj.username : null) ||
+                                    (post as any).authorUsername ||
+                                    authorId ||
+                                    (post.ticker ? post.ticker.toLowerCase() : accountDisplayName.toLowerCase().replace(/[^a-z0-9]/g, ""))
+                                  )
+                              navigate(`/profile/${encodeURIComponent(targetUsername)}`)
                             }}
                             className="flex items-center gap-3 cursor-pointer group/author hover:opacity-90 transition-opacity"
                             title="Click to view profile"
                           >
                             <Avatar className="h-10 w-10 rounded-[10px] ring-2 ring-transparent group-hover/author:ring-emerald-500/40 transition-all shrink-0">
-                              <AvatarImage src={post.author?.avatarUrl} alt={accountDisplayName} />
-                              <AvatarFallback className={cn("text-white font-bold text-xs rounded-[10px]", isCompany ? "bg-blue-700" : isVenture ? "bg-purple-800" : "bg-slate-900")}>
+                              <AvatarImage src={accountAvatarUrl} alt={accountDisplayName} />
+                              <AvatarFallback className={cn("text-white font-bold text-xs rounded-[10px]", isAuthor ? "bg-[#00d09c] text-black font-extrabold" : isCompany ? "bg-blue-700" : isVenture ? "bg-purple-800" : "bg-slate-900")}>
                                 {avatarInitials}
                               </AvatarFallback>
                             </Avatar>
@@ -3060,7 +3303,7 @@ export default function CommunityPage() {
                                 <span className="text-xs font-bold text-slate-900 dark:text-white group-hover/author:text-emerald-500 transition-colors">
                                   {accountDisplayName}
                                 </span>
-                                <VerificationBadge level={post.author?.verificationLevel || "GOLD"} />
+                                <VerificationBadge level={post.author?.verificationLevel || (post as any).authorVerificationLevel || (isCompany || isVenture ? "PLATINUM" : "NONE")} />
                                 {isCompany && (
                                   <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20 inline-flex items-center gap-1 shrink-0">
                                     <Building2 className="h-2.5 w-2.5" /> Company Account
@@ -3071,20 +3314,50 @@ export default function CommunityPage() {
                                     <Rocket className="h-2.5 w-2.5" /> Venture Account
                                   </span>
                                 )}
+                                {/* For regular user accounts registered on http://localhost:7000, do not show any badge */}
                               </div>
                               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {post.author?.headline || (isCompany ? `Corporate Issuer • $${post.ticker || "WQ"}` : "Venture Capital Partner")}
+                                {accountHeadline}
                               </p>
-                              {post.communityName && (
-                                <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-0.5">
-                                  <Users className="h-2.5 w-2.5" />
-                                  <span>{post.communityName}</span>
-                                </span>
-                              )}
+                              <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-1 flex-wrap">
+                                {post.createdAt && (
+                                  <span className="flex items-center gap-1 font-medium">
+                                    <Clock className="h-2.5 w-2.5" />
+                                    <span>Posted on: {formatPostTimestamp(post.createdAt)}</span>
+                                  </span>
+                                )}
+                                {post.communityName && (
+                                  <>
+                                    <span className="text-slate-300 dark:text-zinc-700">•</span>
+                                    <span className="font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                                      <Users className="h-2.5 w-2.5" />
+                                      <span>{post.communityName}</span>
+                                    </span>
+                                  </>
+                                )}
+                              </div>
                             </div>
                           </div>
 
                           <div className="flex items-center gap-2 shrink-0">
+                            {/* Visibility Badge */}
+                            {post.visibility === "PRIVATE" ? (
+                              <Badge variant="outline" className="text-[10px] font-bold bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400 rounded-[6px] gap-1 shrink-0">
+                                <Lock className="h-2.5 w-2.5" />
+                                <span>Private</span>
+                              </Badge>
+                            ) : post.visibility === "PROTECTED" ? (
+                              <Badge variant="outline" className="text-[10px] font-bold bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400 rounded-[6px] gap-1 shrink-0">
+                                <ShieldCheck className="h-2.5 w-2.5" />
+                                <span>Protected</span>
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-[10px] font-bold bg-blue-500/10 border-blue-500/30 text-blue-600 dark:text-blue-400 rounded-[6px] gap-1 shrink-0">
+                                <Globe className="h-2.5 w-2.5" />
+                                <span>Public</span>
+                              </Badge>
+                            )}
+
                             {post.impactMetric && (
                               <span className="hidden sm:inline-block px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
                                 {post.impactMetric}
@@ -3100,6 +3373,39 @@ export default function CommunityPage() {
                                 {post.postType || "POST"}
                               </Badge>
                             )}
+
+                            {/* Author Edit / Delete controls */}
+                            {isAuthor && !isOfficial && (
+                              <div className="flex items-center gap-1 border-l border-slate-200 dark:border-zinc-800 pl-2 ml-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!requireAuthOrRedirect()) return
+                                    setEditingPost(post)
+                                    setEditContent(post.content)
+                                    setEditVisibility((post.visibility as any) || "PUBLIC")
+                                    setEditPostError(null)
+                                  }}
+                                  className="p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-400 hover:text-emerald-500 transition-colors cursor-pointer"
+                                  title="Edit post"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!requireAuthOrRedirect()) return
+                                    if (window.confirm("Are you sure you want to delete this post?")) {
+                                      deletePostMutation.mutate(post.id)
+                                    }
+                                  }}
+                                  className="p-1.5 rounded-md hover:bg-rose-500/10 text-slate-400 hover:text-rose-500 transition-colors cursor-pointer"
+                                  title="Delete post"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
 
@@ -3109,15 +3415,29 @@ export default function CommunityPage() {
                         </p>
 
                         {/* Post Media Attachment */}
-                        {post.mediaUrls && post.mediaUrls.length > 0 && (
-                          <div className="relative overflow-hidden rounded-[10px] border border-slate-200 dark:border-zinc-800 bg-black/40 p-1">
-                            <img
-                              src={post.mediaUrls[0]}
-                              alt="Post attachment"
-                              className="w-full object-cover max-h-96 rounded-[8px]"
-                            />
-                          </div>
-                        )}
+                        {post.mediaUrls && post.mediaUrls.length > 0 && (() => {
+                          const mediaUrl = post.mediaUrls[0]
+                          const isVideo = /\.(mp4|webm|ogg|mov)(\?|$)/i.test(mediaUrl) || mediaUrl.includes("type=video")
+                          return (
+                            <div className="relative overflow-hidden rounded-[10px] border border-slate-200 dark:border-zinc-800 bg-black/40 p-1">
+                              {isVideo ? (
+                                <video
+                                  src={mediaUrl}
+                                  controls
+                                  playsInline
+                                  preload="metadata"
+                                  className="w-full max-h-96 rounded-[8px] bg-black"
+                                />
+                              ) : (
+                                <img
+                                  src={mediaUrl}
+                                  alt="Post attachment"
+                                  className="w-full object-cover max-h-96 rounded-[8px]"
+                                />
+                              )}
+                            </div>
+                          )
+                        })()}
 
                         {/* Post Action Buttons */}
                         <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-zinc-800 text-xs">
@@ -3137,7 +3457,15 @@ export default function CommunityPage() {
 
                             {/* Comment */}
                             <button
-                              onClick={() => setActiveCommentPostId(activeCommentPostId === post.id ? null : post.id)}
+                              onClick={() => {
+                                if (!requireAuthOrRedirect()) return
+                                setActiveCommentPostId(activeCommentPostId === post.id ? null : post.id)
+                                communityService.trackActivity(post.id, {
+                                  activityType: "CLICK",
+                                  postType: post.postType,
+                                  hashtags: post.hashtags,
+                                })
+                              }}
                               className="flex items-center gap-1.5 font-bold text-slate-500 dark:text-slate-400 hover:text-emerald-500 transition-colors text-xs cursor-pointer"
                             >
                               <MessageSquare className="h-4 w-4" />
@@ -3146,7 +3474,19 @@ export default function CommunityPage() {
 
                             {/* Share */}
                             <button
-                              onClick={() => alert("Post link copied!")}
+                              onClick={() => {
+                                if (!requireAuthOrRedirect()) return
+                                if (typeof window !== "undefined") {
+                                  navigator.clipboard?.writeText(window.location.href)
+                                  alert("Post link copied!")
+                                  communityService.trackActivity(post.id, {
+                                    activityType: "SHARE",
+                                    postType: post.postType,
+                                    hashtags: post.hashtags,
+                                    authorId: post.wqAuthorId,
+                                  })
+                                }
+                              }}
                               className="flex items-center gap-1.5 font-bold text-slate-500 dark:text-slate-400 hover:text-emerald-500 transition-colors text-xs cursor-pointer"
                             >
                               <Share2 className="h-4 w-4" />
@@ -3259,6 +3599,7 @@ export default function CommunityPage() {
                       <div
                         key={notif.id}
                         onClick={() => {
+                          if (!requireAuthOrRedirect()) return
                           if (!notif.read) markNotifReadMutation.mutate(notif.id)
                         }}
                         className={cn(
@@ -3321,12 +3662,21 @@ export default function CommunityPage() {
                   </h2>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setIsPostModalOpen(false)}
                   className="p-1.5 rounded-full text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
+
+              {/* Error Alert */}
+              {createPostError && (
+                <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{createPostError}</span>
+                </div>
+              )}
 
               {/* Author Info */}
               <div className="flex items-center gap-3">
@@ -3343,7 +3693,7 @@ export default function CommunityPage() {
                     <VerificationBadge level={currentUser.verificationLevel || "GOLD"} />
                   </div>
                   <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Publishing to Ecosystem Community
+                    Publishing as @{currentUser.username} • {currentUser.headline}
                   </span>
                 </div>
               </div>
@@ -3358,17 +3708,120 @@ export default function CommunityPage() {
                 className="w-full text-xs bg-slate-50 dark:bg-zinc-900/90 border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-white rounded-[10px] p-3 focus:outline-none focus:ring-1 focus:ring-emerald-500 resize-none"
               />
 
+              {/* Visibility Selector */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                  Post Visibility
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVisibility("PUBLIC")}
+                    className={cn(
+                      "flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-bold transition-all cursor-pointer text-center",
+                      selectedVisibility === "PUBLIC"
+                        ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 ring-1 ring-emerald-500"
+                        : "border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-zinc-700"
+                    )}
+                  >
+                    <Globe className="h-4 w-4 mb-1" />
+                    <span>Public</span>
+                    <span className="text-[9px] font-normal text-slate-400 mt-0.5">Everyone can view</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVisibility("PROTECTED")}
+                    className={cn(
+                      "flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-bold transition-all cursor-pointer text-center",
+                      selectedVisibility === "PROTECTED"
+                        ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400 ring-1 ring-amber-500"
+                        : "border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-zinc-700"
+                    )}
+                  >
+                    <ShieldCheck className="h-4 w-4 mb-1" />
+                    <span>Protected</span>
+                    <span className="text-[9px] font-normal text-slate-400 mt-0.5">Community & Followers</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVisibility("PRIVATE")}
+                    className={cn(
+                      "flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-bold transition-all cursor-pointer text-center",
+                      selectedVisibility === "PRIVATE"
+                        ? "border-rose-500 bg-rose-500/10 text-rose-600 dark:text-rose-400 ring-1 ring-rose-500"
+                        : "border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-zinc-700"
+                    )}
+                  >
+                    <Lock className="h-4 w-4 mb-1" />
+                    <span>Private</span>
+                    <span className="text-[9px] font-normal text-slate-400 mt-0.5">Author & Private Access</span>
+                  </button>
+                </div>
+              </div>
+
               {/* Attachment Input */}
               <div className="space-y-1.5">
                 <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                  <ImageIcon className="h-3.5 w-3.5 text-slate-400" /> Image / Media URL (Optional)
+                  <ImageIcon className="h-3.5 w-3.5 text-slate-400" /> Image / Video (Optional)
                 </label>
-                <Input
-                  placeholder="Paste image or media link..."
-                  value={mediaUrlInput}
-                  onChange={(e) => setMediaUrlInput(e.target.value)}
-                  className="h-8 text-xs bg-slate-50 dark:bg-zinc-900/90 border-slate-200 dark:border-zinc-800 rounded-[8px]"
-                />
+                <div className="flex items-center gap-2">
+                  <label className={`h-8 px-3 inline-flex items-center gap-1.5 rounded-[8px] text-white text-[11px] font-bold shrink-0 transition-all ${isUploadingMedia ? "bg-emerald-600/70 cursor-wait" : "bg-emerald-600 hover:bg-emerald-700 cursor-pointer"}`}>
+                    {isUploadingMedia ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Uploading...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        <span>{mediaUrlInput ? "Change Photo / Video" : "Upload Photo / Video"}</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*,video/*"
+                      disabled={isUploadingMedia}
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0]
+                        e.target.value = ""
+                        if (!file) return
+                        setIsUploadingMedia(true)
+                        try {
+                          const formData = new FormData()
+                          formData.append("file", file)
+                          const { data: json } = await nodeApi.post("/media/upload", formData, {
+                            headers: { "Content-Type": "multipart/form-data" },
+                          })
+                          if (!json?.success || !json?.data?.proxyUrl) {
+                            throw new Error(json?.message || "Upload failed")
+                          }
+                          const isVideo = file.type.startsWith("video/")
+                          setMediaUrlInput(isVideo ? `${json.data.proxyUrl}?type=video` : json.data.proxyUrl)
+                        } catch (err: any) {
+                          alert(err?.message || "Failed to upload media to Google Drive.")
+                        } finally {
+                          setIsUploadingMedia(false)
+                        }
+                      }}
+                    />
+                  </label>
+                  {mediaUrlInput && !isUploadingMedia && (
+                    <button
+                      type="button"
+                      onClick={() => setMediaUrlInput("")}
+                      className="h-8 px-2.5 rounded-[8px] border border-slate-200 dark:border-zinc-800 text-[11px] font-semibold text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      Remove Media
+                    </button>
+                  )}
+                </div>
+                {isUploadingMedia && (
+                  <div className="flex items-center gap-2 pt-1 text-[11px] text-emerald-500 font-medium animate-pulse">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <span>Uploading media to Google Drive, please wait...</span>
+                  </div>
+                )}
               </div>
 
               {/* Modal Buttons */}
@@ -3396,6 +3849,147 @@ export default function CommunityPage() {
         </div>
       )}
 
+      {/* ─── EDIT POST MODAL ─────────────────────────────────────────────── */}
+      {editingPost && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <Card className="w-full max-w-lg rounded-[16px] border border-slate-200/80 dark:border-zinc-700/60 bg-white/80 dark:bg-[#0E1113]/85 backdrop-blur-2xl shadow-[0_25px_60px_rgba(0,0,0,0.4)] overflow-hidden">
+            <CardContent className="p-5 space-y-4">
+              {/* Modal Header */}
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-zinc-800">
+                <div className="flex items-center gap-2">
+                  <Pencil className="h-5 w-5 text-emerald-500" />
+                  <h2 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                    Edit Post
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPost(null)
+                    setEditPostError(null)
+                  }}
+                  className="p-1.5 rounded-full text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Error Alert */}
+              {editPostError && (
+                <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{editPostError}</span>
+                </div>
+              )}
+
+              {/* Author Info */}
+              <div className="flex items-center gap-3">
+                <Avatar className="h-10 w-10 rounded-[10px]">
+                  <AvatarFallback className="bg-slate-900 text-white font-bold text-xs">
+                    {getInitials(currentUser.displayName)}
+                  </AvatarFallback>
+                </Avatar>
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">
+                      {currentUser.displayName}
+                    </span>
+                    <VerificationBadge level={currentUser.verificationLevel || "GOLD"} />
+                  </div>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Editing post as author
+                  </span>
+                </div>
+              </div>
+
+              {/* Textarea */}
+              <textarea
+                placeholder="Update your post content..."
+                value={editContent}
+                onChange={(e) => setEditContent(e.target.value)}
+                rows={4}
+                autoFocus
+                className="w-full text-xs bg-slate-50 dark:bg-zinc-900/90 border border-slate-200 dark:border-zinc-800 text-slate-900 dark:text-white rounded-[10px] p-3 focus:outline-none focus:ring-1 focus:ring-emerald-500 resize-none"
+              />
+
+              {/* Visibility Selector */}
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                  Post Visibility
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditVisibility("PUBLIC")}
+                    className={cn(
+                      "flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-bold transition-all cursor-pointer text-center",
+                      editVisibility === "PUBLIC"
+                        ? "border-emerald-500 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 ring-1 ring-emerald-500"
+                        : "border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-zinc-700"
+                    )}
+                  >
+                    <Globe className="h-4 w-4 mb-1" />
+                    <span>Public</span>
+                    <span className="text-[9px] font-normal text-slate-400 mt-0.5">Everyone can view</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditVisibility("PROTECTED")}
+                    className={cn(
+                      "flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-bold transition-all cursor-pointer text-center",
+                      editVisibility === "PROTECTED"
+                        ? "border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-400 ring-1 ring-amber-500"
+                        : "border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-zinc-700"
+                    )}
+                  >
+                    <ShieldCheck className="h-4 w-4 mb-1" />
+                    <span>Protected</span>
+                    <span className="text-[9px] font-normal text-slate-400 mt-0.5">Community & Followers</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditVisibility("PRIVATE")}
+                    className={cn(
+                      "flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs font-bold transition-all cursor-pointer text-center",
+                      editVisibility === "PRIVATE"
+                        ? "border-rose-500 bg-rose-500/10 text-rose-600 dark:text-rose-400 ring-1 ring-rose-500"
+                        : "border-slate-200 dark:border-zinc-800 text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-zinc-700"
+                    )}
+                  >
+                    <Lock className="h-4 w-4 mb-1" />
+                    <span>Private</span>
+                    <span className="text-[9px] font-normal text-slate-400 mt-0.5">Author & Private Access</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Modal Buttons */}
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 dark:border-zinc-800">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setEditingPost(null)
+                    setEditPostError(null)
+                  }}
+                  className="text-xs font-bold rounded-[8px] h-9 px-4 border-slate-200 dark:border-zinc-800 cursor-pointer"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={handleEditPostSubmit}
+                  disabled={!editContent.trim() || updatePostMutation.isPending}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-[8px] h-9 px-5 cursor-pointer shadow-sm"
+                >
+                  {updatePostMutation.isPending ? "Saving..." : "Save Changes"}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
       {/* ─── CREATE COMMUNITY MODAL ─────────────────────────────────────── */}
       {isCreateCommunityModalOpen && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
@@ -3411,12 +4005,43 @@ export default function CommunityPage() {
                   </h2>
                 </div>
                 <button
+                  type="button"
                   onClick={() => setIsCreateCommunityModalOpen(false)}
                   className="p-1.5 rounded-full text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
+
+              {/* Creator / Owner Info */}
+              <div className="flex items-center gap-3 p-3 rounded-lg bg-slate-50 dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800">
+                <Avatar className="h-9 w-9 rounded-[8px]">
+                  <AvatarFallback className="bg-slate-900 text-white font-bold text-xs">
+                    {getInitials(currentUser.displayName)}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {currentUser.displayName}
+                    </span>
+                    <Badge className="text-[9px] bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 px-1 py-0 font-extrabold uppercase">
+                      Owner
+                    </Badge>
+                  </div>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                    You will be recorded as the founding owner and initial member of this hub.
+                  </p>
+                </div>
+              </div>
+
+              {/* Error Alert */}
+              {createCommunityError && (
+                <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{createCommunityError}</span>
+                </div>
+              )}
 
               {/* Community Name Input */}
               <div className="space-y-1.5">
@@ -3507,8 +4132,14 @@ export default function CommunityPage() {
       )}
       {/* ─── MOBILE SLIDE-OVER MENU DRAWER MODAL ───────────────────────── */}
       {isMobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex bg-black/70 backdrop-blur-xs lg:hidden animate-in fade-in duration-200">
-          <div className="w-[280px] h-full bg-white dark:bg-[#0E1113] border-r border-slate-200 dark:border-zinc-800 p-5 flex flex-col justify-between overflow-y-auto animate-in slide-in-from-left duration-200 shadow-2xl">
+        <div
+          onClick={() => setIsMobileMenuOpen(false)}
+          className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-xs lg:hidden"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-y-0 right-0 ml-auto w-[280px] h-full bg-white dark:bg-[#0E1113] border-l border-slate-200 dark:border-zinc-800 p-5 flex flex-col justify-between overflow-y-auto shadow-2xl"
+          >
             
             <div className="space-y-6">
               {/* Drawer Header */}
@@ -3730,7 +4361,12 @@ export default function CommunityPage() {
         member={inspectedMember}
         isOpen={Boolean(inspectedMember)}
         onClose={() => setInspectedMember(null)}
-        isFollowing={Boolean(inspectedMember && followedUsersMap[inspectedMember.id])}
+        isFollowing={Boolean(
+          inspectedMember && (
+            followedUsersMap[inspectedMember.id] ||
+            (inspectedMember.username && followedUsersMap[inspectedMember.username])
+          )
+        )}
         onToggleFollow={toggleFollowUser}
       />
     </div>

@@ -5,7 +5,7 @@ const notificationSchema = new mongoose.Schema(
     wqUserId: { type: String, required: true, index: true }, // Recipient user
     type: {
       type: String,
-      enum: ["LIKE", "COMMENT", "FOLLOW", "VENTURE", "VERIFICATION", "SYSTEM"],
+      enum: ["LIKE", "COMMENT", "FOLLOW", "VENTURE", "VERIFICATION", "MESSAGE", "SYSTEM"],
       required: true,
       index: true,
     },

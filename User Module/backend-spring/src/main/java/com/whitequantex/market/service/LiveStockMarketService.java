@@ -585,7 +585,7 @@ public class LiveStockMarketService {
                 "1M", new RangeCfg("1mo", "1d", "1day", 30),
                 "1Y", new RangeCfg("1y", "1wk", "1week", 52),
                 "5Y", new RangeCfg("5y", "1mo", "1month", 60),
-                "ALL", new RangeCfg("max", "1mo", "1month", 120)
+                "ALL", new RangeCfg("max", "1mo", "1month", 300)
         );
         RangeCfg cfg = rangeMap.getOrDefault(range, rangeMap.get("1M"));
         long ttl = "1D".equals(range) ? 15_000L : 60_000L;

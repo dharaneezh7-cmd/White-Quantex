@@ -19,6 +19,7 @@ C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\business\entity\BusinessEntity.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\business\repository\BusinessRepository.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\common\ApiResponse.java
+C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\common\config\AsyncConfig.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\common\config\SchedulingConfig.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\common\config\WebSocketConfig.java
 C:\Users\Dharaneesh V\OneDrive\Projects\white-quantex-ver-2\User Module\backend-spring\src\main\java\com\whitequantex\common\PagedResponse.java

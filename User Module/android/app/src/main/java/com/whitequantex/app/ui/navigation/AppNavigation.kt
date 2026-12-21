@@ -1,6 +1,8 @@
 ﻿package com.whitequantex.app.ui.navigation
 
 import android.widget.Toast
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,16 +25,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.Message
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,6 +96,21 @@ import com.whitequantex.app.ui.screens.settings.SettingsScreen
 import com.whitequantex.app.ui.theme.WqTheme
 import com.whitequantex.app.ui.viewmodel.WqMainViewModel
 
+private val investmentRoutes = setOf(
+    AppRoute.Explore.route,
+    AppRoute.Markets.route,
+    AppRoute.Ventures.route,
+    AppRoute.Holdings.route,
+    AppRoute.Watchlist.route,
+)
+
+private val communityRoutes = setOf(
+    AppRoute.Home.route,
+    AppRoute.Hubs.route,
+    AppRoute.Network.route,
+    AppRoute.Post.route,
+)
+
 private fun firstEnabledInvestmentRoute(status: Map<String, Boolean>): AppRoute {
     if (status["explore"] != false) return AppRoute.Explore
     if (status["market"] != false) return AppRoute.Markets
@@ -107,6 +130,7 @@ fun WqAppShell(viewModel: WqMainViewModel) {
     val navController = rememberNavController()
     var mode by rememberSaveable { mutableStateOf(AppMode.INVESTMENT.name) }
     var isMenuOpen by rememberSaveable { mutableStateOf(false) }
+    var isProfileMenuOpen by rememberSaveable { mutableStateOf(false) }
     val appMode = AppMode.valueOf(mode)
     val tabs = if (appMode == AppMode.INVESTMENT) investmentTabs else communityTabs
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -160,19 +184,6 @@ fun WqAppShell(viewModel: WqMainViewModel) {
 
     // Automatically sync appMode (INVESTMENT / COMMUNITY) with active route
     LaunchedEffect(currentRoute) {
-        val investmentRoutes = setOf(
-            AppRoute.Explore.route,
-            AppRoute.Markets.route,
-            AppRoute.Ventures.route,
-            AppRoute.Holdings.route,
-            AppRoute.Watchlist.route,
-        )
-        val communityRoutes = setOf(
-            AppRoute.Home.route,
-            AppRoute.Hubs.route,
-            AppRoute.Network.route,
-            AppRoute.Post.route,
-        )
         if (currentRoute in investmentRoutes && appMode != AppMode.INVESTMENT) {
             mode = AppMode.INVESTMENT.name
         } else if (currentRoute in communityRoutes && appMode != AppMode.COMMUNITY) {
@@ -313,17 +324,6 @@ fun WqAppShell(viewModel: WqMainViewModel) {
                                     tint = colors.fg,
                                 )
                             }
-                            IconButton(onClick = viewModel::toggleDarkMode) {
-                                Icon(
-                                    imageVector = if (colors.isDark) {
-                                        Icons.Outlined.LightMode
-                                    } else {
-                                        Icons.Outlined.DarkMode
-                                    },
-                                    contentDescription = "Toggle theme",
-                                    tint = colors.fg,
-                                )
-                            }
                             // Messages Icon Button with Unread Badge
                             val unreadCount by viewModel.unreadChatCount.collectAsStateWithLifecycle()
                             IconButton(
@@ -397,23 +397,85 @@ fun WqAppShell(viewModel: WqMainViewModel) {
                                 }
                             }
 
-                            IconButton(
-                                onClick = {
-                                    val target = if (session?.hasIdentity == true) {
-                                        AppRoute.Settings.route
-                                    } else {
-                                        AppRoute.Auth.route
-                                    }
-                                    if (currentRoute != target) {
-                                        navController.navigate(target) { launchSingleTop = true }
-                                    }
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Person,
-                                    contentDescription = "Profile & Settings",
-                                    tint = if (session?.hasIdentity == true) colors.accent else colors.fg,
-                                )
+                            Box {
+                                IconButton(
+                                    onClick = {
+                                        if (session?.hasIdentity == true) {
+                                            isProfileMenuOpen = true
+                                        } else if (currentRoute != AppRoute.Auth.route) {
+                                            navController.navigate(AppRoute.Auth.route) { launchSingleTop = true }
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Person,
+                                        contentDescription = "Profile & Menu",
+                                        tint = if (session?.hasIdentity == true) colors.accent else colors.fg,
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = isProfileMenuOpen,
+                                    onDismissRequest = { isProfileMenuOpen = false },
+                                    containerColor = colors.surface,
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Profile", color = colors.fg, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                                        leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null, tint = colors.muted) },
+                                        onClick = {
+                                            isProfileMenuOpen = false
+                                            navController.navigate(AppRoute.Profile.route) { launchSingleTop = true }
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Dashboard", color = colors.fg, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                                        leadingIcon = { Icon(Icons.Outlined.Dashboard, contentDescription = null, tint = colors.muted) },
+                                        onClick = {
+                                            isProfileMenuOpen = false
+                                            navController.navigate(AppRoute.Dashboard.route) { launchSingleTop = true }
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Settings", color = colors.fg, fontSize = 13.sp, fontWeight = FontWeight.Medium) },
+                                        leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null, tint = colors.muted) },
+                                        onClick = {
+                                            isProfileMenuOpen = false
+                                            navController.navigate(AppRoute.Settings.route) { launchSingleTop = true }
+                                        },
+                                    )
+                                    HorizontalDivider(color = colors.border, thickness = 1.dp)
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (colors.isDark) "Light Mode" else "Dark Mode",
+                                                color = colors.fg,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (colors.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                                contentDescription = null,
+                                                tint = colors.accent,
+                                            )
+                                        },
+                                        onClick = {
+                                            isProfileMenuOpen = false
+                                            viewModel.toggleDarkMode()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Sign Out", color = colors.destructive, fontSize = 13.sp, fontWeight = FontWeight.Bold) },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, tint = colors.destructive) },
+                                        onClick = {
+                                            isProfileMenuOpen = false
+                                            viewModel.signOut()
+                                            navController.navigate(AppRoute.Auth.route) {
+                                                popUpTo(AppRoute.Explore.route) { inclusive = false }
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -429,7 +491,7 @@ fun WqAppShell(viewModel: WqMainViewModel) {
                 if (currentRoute != AppRoute.Auth.route) {
                     Column(modifier = Modifier.background(colors.surface)) {
                         HorizontalDivider(color = colors.border, thickness = 1.dp)
-                        val enabledTabs = tabs.filter(::isSectionEnabled)
+                        val enabledTabs = remember(tabs, sectionStatus) { tabs.filter(::isSectionEnabled) }
                         val leftCount = (enabledTabs.size + 1) / 2
                         val leftTabs = enabledTabs.take(leftCount)
                         val rightTabs = enabledTabs.drop(leftCount)
@@ -493,9 +555,14 @@ fun WqAppShell(viewModel: WqMainViewModel) {
                 }
             },
         ) { innerPadding ->
+            val startDestination = remember { firstEnabledInvestmentRoute(sectionStatus).route }
             NavHost(
                 navController = navController,
-                startDestination = firstEnabledInvestmentRoute(sectionStatus).route,
+                startDestination = startDestination,
+                enterTransition = { EnterTransition.None },
+                exitTransition = { ExitTransition.None },
+                popEnterTransition = { EnterTransition.None },
+                popExitTransition = { ExitTransition.None },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)

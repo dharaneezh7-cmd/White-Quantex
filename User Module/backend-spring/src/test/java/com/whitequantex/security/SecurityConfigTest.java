@@ -10,16 +10,20 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(controllers = SecurityConfigTest.TestEndpointsController.class)
@@ -70,6 +74,16 @@ class SecurityConfigTest {
             return "UP";
         }
 
+        @GetMapping("/actuator/health/liveness")
+        String liveness() {
+            return "UP";
+        }
+
+        @GetMapping("/actuator/health/readiness")
+        String readiness() {
+            return "UP";
+        }
+
         @GetMapping("/actuator/metrics")
         String metrics() {
             return "metrics";
@@ -78,6 +92,46 @@ class SecurityConfigTest {
         @GetMapping("/api/markets/ping")
         String marketPing() {
             return "pong";
+        }
+
+        @GetMapping("/api/market/sync")
+        String marketRead() {
+            return "read";
+        }
+
+        @PostMapping("/api/market/sync")
+        String marketPost() {
+            return "posted";
+        }
+
+        @PutMapping("/api/market/sync")
+        String marketPut() {
+            return "put";
+        }
+
+        @DeleteMapping("/api/market/sync")
+        String marketDelete() {
+            return "deleted";
+        }
+
+        @GetMapping("/api/companies/item")
+        String companyRead() {
+            return "company";
+        }
+
+        @PostMapping("/api/companies/item")
+        String companyPost() {
+            return "posted";
+        }
+
+        @PutMapping("/api/companies/item")
+        String companyPut() {
+            return "put";
+        }
+
+        @DeleteMapping("/api/companies/item")
+        String companyDelete() {
+            return "deleted";
         }
 
         @GetMapping("/api/auth/me")
@@ -102,14 +156,37 @@ class SecurityConfigTest {
 
     @Test
     void publicEndpoints_return200WithoutAuth() throws Exception {
-        mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
+        mockMvc.perform(get("/actuator/health/liveness")).andExpect(status().isOk());
+        mockMvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
         mockMvc.perform(get("/api/markets/ping")).andExpect(status().isOk());
+        mockMvc.perform(get("/api/market/sync")).andExpect(status().isOk());
+        mockMvc.perform(get("/api/companies/item")).andExpect(status().isOk());
+    }
+
+    @Test
+    void publicReadPrefixes_requireAuthForMutations() throws Exception {
+        mockMvc.perform(post("/api/market/sync").with(csrf())).andExpect(status().isUnauthorized());
+        mockMvc.perform(put("/api/market/sync").with(csrf())).andExpect(status().isUnauthorized());
+        mockMvc.perform(delete("/api/market/sync").with(csrf())).andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/companies/item").with(csrf())).andExpect(status().isUnauthorized());
+        mockMvc.perform(put("/api/companies/item").with(csrf())).andExpect(status().isUnauthorized());
+        mockMvc.perform(delete("/api/companies/item").with(csrf())).andExpect(status().isUnauthorized());
+
+        String bearerToken = issueToken("INVESTOR");
+        mockMvc.perform(post("/api/market/sync")
+                .header("Authorization", "Bearer " + bearerToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete("/api/companies/item")
+                .header("Authorization", "Bearer " + bearerToken))
+                .andExpect(status().isOk());
     }
 
     @Test
     void protectedEndpoints_return401WithoutAuth() throws Exception {
         mockMvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/admin/stats")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/actuator/health")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/actuator/metrics")).andExpect(status().isUnauthorized());
     }
 

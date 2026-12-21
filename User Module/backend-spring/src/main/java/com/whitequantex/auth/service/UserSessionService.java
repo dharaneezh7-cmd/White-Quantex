@@ -15,18 +15,62 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class UserSessionService {
 
+    private static final long ACTIVE_CACHE_TTL_MS = 15_000L;
+    private static final long TOUCH_THROTTLE_MS = 60_000L;
+    private static final int MAX_CACHE_ENTRIES = 10_000;
+
+    private record CachedSessionStatus(boolean active, long expiresAtEpochMs) {}
+
+    private final ConcurrentHashMap<String, CachedSessionStatus> activeSessionCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> lastTouchCache = new ConcurrentHashMap<>();
+
     private final UserSessionRepository userSessionRepository;
     private final UserSessionActivityRepository userSessionActivityRepository;
     private final UserRepository userRepository;
+
+    public static String hashToken(String token) {
+        if (token == null || token.isBlank()) {
+            return "";
+        }
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hashed = digest.digest(token.trim().getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hashed);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", e);
+        }
+    }
+
+    private void evictCache(String tokenHash) {
+        if (tokenHash != null && !tokenHash.isEmpty()) {
+            activeSessionCache.remove(tokenHash);
+            lastTouchCache.remove(tokenHash);
+        }
+    }
+
+    private void putActiveCache(String tokenHash, boolean active) {
+        if (activeSessionCache.size() >= MAX_CACHE_ENTRIES) {
+            long nowMs = System.currentTimeMillis();
+            activeSessionCache.entrySet().removeIf(e -> e.getValue().expiresAtEpochMs() <= nowMs);
+            if (activeSessionCache.size() >= MAX_CACHE_ENTRIES) {
+                activeSessionCache.clear();
+            }
+        }
+        activeSessionCache.put(tokenHash, new CachedSessionStatus(active, System.currentTimeMillis() + ACTIVE_CACHE_TTL_MS));
+    }
 
     @Transactional
     public UserSessionEntity createSession(UserEntity user, String token, HttpServletRequest request) {
@@ -39,10 +83,11 @@ public class UserSessionService {
 
         Instant now = Instant.now();
         Instant expiresAt = now.plus(Duration.ofDays(7));
+        String tokenHash = hashToken(token);
 
         UserSessionEntity session = UserSessionEntity.builder()
                 .user(user)
-                .sessionToken(token)
+                .sessionToken(tokenHash)
                 .ipAddress(ipAddress)
                 .userAgent(userAgent)
                 .deviceType(deviceType)
@@ -70,6 +115,8 @@ public class UserSessionService {
                 .build();
 
         userSessionActivityRepository.save(activity);
+        putActiveCache(tokenHash, true);
+        lastTouchCache.put(tokenHash, System.currentTimeMillis());
         log.info("Created session {} for user {}", session.getId(), user.getEmail());
 
         return session;
@@ -80,21 +127,40 @@ public class UserSessionService {
         if (token == null || token.isBlank()) {
             return false;
         }
-        Optional<UserSessionEntity> sessionOpt = userSessionRepository.findBySessionTokenAndIsActiveTrue(token);
-        if (sessionOpt.isEmpty()) {
-            return false;
+        String tokenHash = hashToken(token);
+        long nowMs = System.currentTimeMillis();
+        CachedSessionStatus cached = activeSessionCache.get(tokenHash);
+        if (cached != null && cached.expiresAtEpochMs() > nowMs) {
+            return cached.active();
         }
-        UserSessionEntity session = sessionOpt.get();
-        if (session.getExpiresAt().isBefore(Instant.now())) {
-            return false;
+
+        Optional<UserSessionEntity> sessionOpt = userSessionRepository.findBySessionTokenAndIsActiveTrue(tokenHash);
+        boolean active = false;
+        if (sessionOpt.isPresent()) {
+            UserSessionEntity session = sessionOpt.get();
+            active = !session.getExpiresAt().isBefore(Instant.now()) && Boolean.TRUE.equals(session.getIsActive());
         }
-        return Boolean.TRUE.equals(session.getIsActive());
+        putActiveCache(tokenHash, active);
+        return active;
     }
 
     @Transactional
     public void touchSession(String token) {
         if (token == null || token.isBlank()) return;
-        userSessionRepository.findBySessionTokenAndIsActiveTrue(token).ifPresent(session -> {
+        String tokenHash = hashToken(token);
+        long nowMs = System.currentTimeMillis();
+        Long lastTouched = lastTouchCache.get(tokenHash);
+        if (lastTouched != null && (nowMs - lastTouched) < TOUCH_THROTTLE_MS) {
+            return;
+        }
+        if (lastTouchCache.size() >= MAX_CACHE_ENTRIES) {
+            lastTouchCache.entrySet().removeIf(e -> (nowMs - e.getValue()) >= TOUCH_THROTTLE_MS);
+            if (lastTouchCache.size() >= MAX_CACHE_ENTRIES) {
+                lastTouchCache.clear();
+            }
+        }
+        lastTouchCache.put(tokenHash, nowMs);
+        userSessionRepository.findBySessionTokenAndIsActiveTrue(tokenHash).ifPresent(session -> {
             session.setLastActivityAt(Instant.now());
             userSessionRepository.save(session);
         });
@@ -115,10 +181,12 @@ public class UserSessionService {
 
         UserSessionEntity session = null;
         if (token != null && !token.isBlank()) {
-            session = userSessionRepository.findBySessionToken(token).orElse(null);
+            String tokenHash = hashToken(token);
+            session = userSessionRepository.findBySessionToken(tokenHash).orElse(null);
             if (session != null && Boolean.TRUE.equals(session.getIsActive())) {
                 session.setLastActivityAt(Instant.now());
                 userSessionRepository.save(session);
+                lastTouchCache.put(tokenHash, System.currentTimeMillis());
             }
         }
 
@@ -140,8 +208,10 @@ public class UserSessionService {
     @Transactional
     public void terminateSession(String token, HttpServletRequest request) {
         if (token == null || token.isBlank()) return;
+        String tokenHash = hashToken(token);
+        evictCache(tokenHash);
 
-        Optional<UserSessionEntity> sessionOpt = userSessionRepository.findBySessionToken(token);
+        Optional<UserSessionEntity> sessionOpt = userSessionRepository.findBySessionToken(tokenHash);
         if (sessionOpt.isPresent()) {
             UserSessionEntity session = sessionOpt.get();
             String ipAddress = extractClientIp(request);
@@ -183,6 +253,7 @@ public class UserSessionService {
                         .build();
                 userSessionActivityRepository.save(activity);
 
+                evictCache(session.getSessionToken());
                 userSessionRepository.delete(session);
                 return true;
             }
@@ -193,15 +264,16 @@ public class UserSessionService {
     @Transactional(readOnly = true)
     public Optional<UserSessionDto> getCurrentSession(String token) {
         if (token == null || token.isBlank()) return Optional.empty();
-        return userSessionRepository.findBySessionToken(token)
+        return userSessionRepository.findBySessionToken(hashToken(token))
                 .map(s -> toDto(s, true));
     }
 
     @Transactional(readOnly = true)
     public List<UserSessionDto> getActiveSessions(UUID userId, String currentToken) {
+        String currentTokenHash = currentToken != null && !currentToken.isBlank() ? hashToken(currentToken) : null;
         List<UserSessionEntity> sessions = userSessionRepository.findByUserIdAndIsActiveTrueOrderByLastActivityAtDesc(userId);
         return sessions.stream()
-                .map(s -> toDto(s, s.getSessionToken().equals(currentToken)))
+                .map(s -> toDto(s, currentTokenHash != null && currentTokenHash.equals(s.getSessionToken())))
                 .toList();
     }
 

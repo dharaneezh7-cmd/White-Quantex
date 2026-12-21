@@ -99,11 +99,11 @@ interface WqApiService {
     @GET("stocks/{symbol}")
     suspend fun stockDetail(@Path("symbol") symbol: String): ApiEnvelope<StockQuote>
 
-    @GET("stocks/{symbol}/history")
+    @GET("stocks/history")
     suspend fun stockHistory(
-        @Path("symbol") symbol: String,
+        @Query("symbol") symbol: String,
         @Query("range") range: String = "1M",
-    ): ApiEnvelope<List<com.whitequantex.app.data.model.StockHistoryPoint>>
+    ): StockHistoryResponse
 
     @GET("market-data/instruments/{symbol}/statistics")
     suspend fun marketStatistics(@Path("symbol") symbol: String): ApiEnvelope<MarketStatisticsDto>
@@ -285,6 +285,21 @@ data class TradeRequest(
     val quantity: Int,
 )
 
+data class StockHistoryResponse(
+    val success: Boolean? = null,
+    val symbol: String? = null,
+    val range: String? = null,
+    val source: String? = null,
+    val dataStatus: String? = null,
+    val points: List<StockHistoryPointDto>? = null,
+)
+
+data class StockHistoryPointDto(
+    val timestamp: String? = null,
+    val price: Double? = null,
+    val volume: Long? = null,
+)
+
 data class CommunityPostDto(
     @SerializedName("_id")
     val rawId: String? = null,
@@ -302,6 +317,9 @@ data class CommunityPostDto(
     val communityName: String? = null,
     val communityId: String? = null,
     val hubName: String? = null,
+    val mediaUrls: List<String>? = null,
+    val videoUrl: String? = null,
+    val postType: String? = null,
     val likesCount: Int = 0,
     val commentsCount: Int = 0,
     val isLiked: Boolean = false,

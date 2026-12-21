@@ -1,6 +1,17 @@
 package com.whitequantex.app.ui.screens.community
 
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
+import android.view.WindowManager
 import android.widget.Toast
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,10 +23,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,14 +38,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Message
 import androidx.compose.material.icons.filled.Favorite as FilledFavorite
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Comment
 import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,24 +63,41 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
 import com.whitequantex.app.data.model.CommunityHub
 import com.whitequantex.app.data.model.CommunityPost
 import com.whitequantex.app.data.model.NetworkMember
@@ -92,6 +131,7 @@ fun CommunityHomeScreen(
 ) {
     val colors = WqTheme.colors
     val community by viewModel.community.collectAsStateWithLifecycle()
+    val nodeBaseUrl by viewModel.nodeBaseUrl.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val scrollState = rememberSaveable(saver = androidx.compose.foundation.ScrollState.Saver) { androidx.compose.foundation.ScrollState(0) }
 
@@ -122,112 +162,143 @@ fun CommunityHomeScreen(
         }
     }
 
-    PullToRefreshBox(
-        isRefreshing = isRefreshing,
-        onRefresh = { viewModel.refreshAll() },
-        modifier = modifier.fillMaxSize(),
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+    val listState = rememberLazyListState()
+    var isSearchBarVisible by remember { mutableStateOf(true) }
+    var prevIndex by remember { mutableIntStateOf(0) }
+    var prevOffset by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) ->
+                if (index == 0 && offset < 60) {
+                    isSearchBarVisible = true
+                } else if (index > prevIndex || (index == prevIndex && offset > prevOffset + 12)) {
+                    isSearchBarVisible = false
+                } else if (index < prevIndex || (index == prevIndex && offset < prevOffset - 12)) {
+                    isSearchBarVisible = true
+                }
+                prevIndex = index
+                prevOffset = offset
+            }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Collapsible mobile search bar + right-side Post button matching website mobile view
+        AnimatedVisibility(
+            visible = isSearchBarVisible,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
         ) {
-            item(key = "header", contentType = "header") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Community",
-                            color = colors.fg,
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.Black,
-                        )
-                        Text(
-                            text = "Verified research, founder updates and deal chatter.",
-                            color = colors.muted,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.bg)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                WqSearchBar(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "Search posts & people...",
+                    modifier = Modifier.weight(1f),
+                )
+                Row(
+                    modifier = Modifier
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.accent)
+                        .clickable(onClick = onCreatePost)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = "Create Post",
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Post",
+                        color = colors.onAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { viewModel.refreshAll() },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "hubs", contentType = "hubs") {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(colors.accent)
-                            .clickable(onClick = onCreatePost)
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Add,
-                            contentDescription = null,
-                            tint = colors.onAccent,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "New Post",
-                            color = colors.onAccent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    IconButton(onClick = { viewModel.refreshAll() }) {
-                        if (isRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = colors.accent,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = "Refresh feed",
-                                tint = colors.accent,
+                        hubsInFeed.forEach { hub ->
+                            WqFilterChip(
+                                text = hub,
+                                selected = hubFilter == hub,
+                                onClick = { hubFilter = hub },
                             )
                         }
                     }
                 }
-            }
 
-            item(key = "search", contentType = "search") {
-                WqSearchBar(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "Search posts, hubs or authors…",
-                )
-            }
-
-            item(key = "hubs", contentType = "hubs") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    hubsInFeed.forEach { hub ->
-                        WqFilterChip(
-                            text = hub,
-                            selected = hubFilter == hub,
-                            onClick = { hubFilter = hub },
-                        )
+                item(key = "section_label", contentType = "section_label") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        WqSectionLabel(text = "Feed • ${posts.size} Posts")
+                        IconButton(onClick = { viewModel.refreshAll() }, modifier = Modifier.size(28.dp)) {
+                            if (isRefreshing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.accent,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Refresh feed",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            item(key = "section_label", contentType = "section_label") {
-                WqSectionLabel(text = "Feed • ${posts.size} Posts")
-            }
-
-            if (posts.isEmpty()) {
-                item(key = "empty", contentType = "empty") {
-                    WqEmptyMessage(text = "No posts match this filter yet. Start the conversation.")
-                }
-            } else {
-                items(
-                    items = posts,
-                    key = { it.id },
-                    contentType = { "post_card" }
-                ) { post ->
-                    PostCard(post = post, onToggleLike = { viewModel.toggleLike(post.id) })
+                if (posts.isEmpty()) {
+                    item(key = "empty", contentType = "empty") {
+                        WqEmptyMessage(text = "No posts match this filter yet. Start the conversation.")
+                    }
+                } else {
+                    items(
+                        items = posts,
+                        key = { it.id },
+                        contentType = { "post_card" }
+                    ) { post ->
+                        PostCard(
+                            post = post,
+                            nodeBaseUrl = nodeBaseUrl,
+                            onToggleLike = { viewModel.toggleLike(post.id) },
+                        )
+                    }
                 }
             }
         }
@@ -237,6 +308,7 @@ fun CommunityHomeScreen(
 @Composable
 private fun PostCard(
     post: CommunityPost,
+    nodeBaseUrl: String,
     onToggleLike: () -> Unit,
 ) {
     val colors = WqTheme.colors
@@ -301,6 +373,36 @@ private fun PostCard(
             fontWeight = FontWeight.Normal,
         )
 
+        val rawMedia = post.videoUrl?.takeIf { it.isNotBlank() } ?: post.mediaUrls.firstOrNull()
+        if (!rawMedia.isNullOrBlank()) {
+            val resolvedUrl = resolvePostMediaUrl(rawMedia, nodeBaseUrl)
+            val isVideo = !post.videoUrl.isNullOrBlank() ||
+                post.postType.equals("VIDEO", ignoreCase = true) ||
+                Regex("\\.(mp4|webm|ogg|mov)(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(rawMedia) ||
+                rawMedia.contains("type=video", ignoreCase = true)
+            Spacer(modifier = Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, colors.border, RoundedCornerShape(12.dp))
+                    .background(Color.Black),
+            ) {
+                if (isVideo) {
+                    WqPostVideoPlayer(videoUrl = resolvedUrl)
+                } else {
+                    AsyncImage(
+                        model = resolvedUrl,
+                        contentDescription = "Post attachment",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp),
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(10.dp))
         HorizontalDivider(color = colors.border, thickness = 1.dp)
         Spacer(modifier = Modifier.height(8.dp))
@@ -363,6 +465,25 @@ fun CommunityHubsScreen(
 ) {
     val colors = WqTheme.colors
     val community by viewModel.community.collectAsStateWithLifecycle()
+    val nodeBaseUrl by viewModel.nodeBaseUrl.collectAsStateWithLifecycle()
+    var selectedHubId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val selectedHub = community.hubs.find { it.id == selectedHubId }
+    if (selectedHub != null) {
+        CommunityHubDetailView(
+            hub = selectedHub,
+            posts = community.posts.filter { it.hubName.equals(selectedHub.name, ignoreCase = true) },
+            nodeBaseUrl = nodeBaseUrl,
+            onBack = { selectedHubId = null },
+            onToggleJoin = { viewModel.toggleJoinHub(selectedHub.id) },
+            onToggleLike = { postId -> viewModel.toggleLike(postId) },
+            onCreateHubPost = { title, body ->
+                viewModel.createPost(selectedHub.name, title, body)
+            },
+            modifier = modifier,
+        )
+        return
+    }
 
     Column(
         modifier = modifier
@@ -399,6 +520,7 @@ fun CommunityHubsScreen(
                     rowHubs.forEach { hub ->
                         HubCard(
                             hub = hub,
+                            onOpen = { selectedHubId = hub.id },
                             onToggleJoin = { viewModel.toggleJoinHub(hub.id) },
                             modifier = Modifier.weight(1f),
                         )
@@ -413,8 +535,300 @@ fun CommunityHubsScreen(
 }
 
 @Composable
+private fun CommunityHubDetailView(
+    hub: CommunityHub,
+    posts: List<CommunityPost>,
+    nodeBaseUrl: String,
+    onBack: () -> Unit,
+    onToggleJoin: () -> Unit,
+    onToggleLike: (String) -> Unit,
+    onCreateHubPost: (String, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = WqTheme.colors
+    var activeTab by rememberSaveable { mutableStateOf("chat_posts") }
+    var showComposerDialog by remember { mutableStateOf(false) }
+    var postTitle by remember { mutableStateOf("") }
+    var postBody by remember { mutableStateOf("") }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // Header with back button + Hub name
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                    contentDescription = "Back to Hubs",
+                    tint = colors.fg,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.accentSubtle),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Hub,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = hub.name,
+                    color = colors.fg,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${formatMembers(hub.memberCount)} members • ${hub.category.ifBlank { "Community" }}",
+                    color = colors.muted,
+                    fontSize = 10.sp,
+                )
+            }
+        }
+
+        // Scrollable tabs matching web mobile view: Chat & Posts | Members | Requests & Mods | Guidelines & About + Joined Group
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            WqFilterChip(
+                text = "Chat & Posts",
+                selected = activeTab == "chat_posts",
+                onClick = { activeTab = "chat_posts" },
+            )
+            WqFilterChip(
+                text = "Members (${hub.memberCount})",
+                selected = activeTab == "members",
+                onClick = { activeTab = "members" },
+            )
+            WqFilterChip(
+                text = "Requests & Mods",
+                selected = activeTab == "mods",
+                onClick = { activeTab = "mods" },
+            )
+            WqFilterChip(
+                text = "Guidelines & About",
+                selected = activeTab == "about",
+                onClick = { activeTab = "about" },
+            )
+            // Joined Group / + Join Group right next to Guidelines & About
+            Box(
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (hub.isJoined) colors.elevated else colors.accent)
+                    .border(
+                        1.dp,
+                        if (hub.isJoined) colors.border else colors.accent,
+                        RoundedCornerShape(999.dp),
+                    )
+                    .clickable(onClick = onToggleJoin)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (hub.isJoined) "Joined Group" else "+ Join Group",
+                    color = if (hub.isJoined) colors.fg else colors.onAccent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        when (activeTab) {
+            "chat_posts" -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(
+                            text = "Community Feed",
+                            color = colors.fg,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "${posts.size} posts in #${hub.name}",
+                            color = colors.muted,
+                            fontSize = 10.sp,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.accent)
+                            .clickable { showComposerDialog = true }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = "New Hub Post",
+                            tint = colors.onAccent,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Post",
+                            color = colors.onAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+
+                if (posts.isEmpty()) {
+                    WqEmptyMessage(text = "No posts in ${hub.name} yet. Tap Post to share an update.")
+                } else {
+                    posts.forEach { post ->
+                        PostCard(
+                            post = post,
+                            nodeBaseUrl = nodeBaseUrl,
+                            onToggleLike = { onToggleLike(post.id) },
+                        )
+                    }
+                }
+            }
+            "members" -> {
+                WqCard {
+                    Text("COMMUNITY MEMBERS", color = colors.subtle, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "${formatMembers(hub.memberCount)} active members in ${hub.name}.",
+                        color = colors.fg,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = if (hub.isJoined) "You are a member of this group." else "Join this group to participate and post updates.",
+                        color = colors.muted,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+            "mods" -> {
+                WqCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Shield, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("REQUESTS & MODERATION", color = colors.subtle, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "No pending join requests or flagged posts in ${hub.name}.",
+                        color = colors.muted,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+            else -> {
+                WqCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Info, contentDescription = null, tint = colors.info, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("GUIDELINES & ABOUT", color = colors.subtle, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = hub.description.ifBlank { "Dedicated White Quantex research & discussion hub." },
+                        color = colors.fg,
+                        fontSize = 12.sp,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider(color = colors.border, thickness = 1.dp)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "• Keep research data-backed and respectful.\n• No spam, pump-and-dump solicitation, or off-topic promotions.",
+                        color = colors.muted,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showComposerDialog) {
+        AlertDialog(
+            onDismissRequest = { showComposerDialog = false },
+            containerColor = colors.surface,
+            titleContentColor = colors.fg,
+            textContentColor = colors.fg,
+            title = {
+                Text(
+                    text = "Post in ${hub.name}",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CommunityTextField(
+                        value = postTitle,
+                        onValueChange = { postTitle = it },
+                        placeholder = "Headline or topic...",
+                        singleLine = true,
+                    )
+                    CommunityTextField(
+                        value = postBody,
+                        onValueChange = { postBody = it },
+                        placeholder = "Share an update, research note, or question...",
+                        singleLine = false,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cleanTitle = postTitle.trim().ifBlank { "Update in ${hub.name}" }
+                        val cleanBody = postBody.trim()
+                        if (cleanBody.isNotBlank()) {
+                            onCreateHubPost(cleanTitle, cleanBody)
+                            postTitle = ""
+                            postBody = ""
+                            showComposerDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+                ) {
+                    Text("Publish Post", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showComposerDialog = false }) {
+                    Text("Cancel", color = colors.muted)
+                }
+            },
+        )
+    }
+}
+
+@Composable
 private fun HubCard(
     hub: CommunityHub,
+    onOpen: () -> Unit,
     onToggleJoin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -424,6 +838,7 @@ private fun HubCard(
             .clip(RoundedCornerShape(18.dp))
             .background(colors.surface)
             .border(1.dp, colors.border, RoundedCornerShape(18.dp))
+            .clickable(onClick = onOpen)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
@@ -935,4 +1350,252 @@ private fun verificationLabel(level: String): String = when (level.uppercase()) 
     "TIER_2" -> "Tier 2"
     "TIER_1" -> "Tier 1"
     else -> "Member"
+}
+
+private fun resolvePostMediaUrl(rawUrl: String, nodeBaseUrl: String): String {
+    val trimmed = rawUrl.trim()
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        return trimmed
+    }
+    val nodeRoot = nodeBaseUrl.trim().trimEnd('/')
+        .removeSuffix("/api")
+        .trimEnd('/')
+    return when {
+        trimmed.startsWith("/api/node/media/") ->
+            "$nodeRoot/api/media/${trimmed.removePrefix("/api/node/media/")}"
+        trimmed.startsWith("/") -> "$nodeRoot$trimmed"
+        else -> "$nodeRoot/$trimmed"
+    }
+}
+
+@Composable
+private fun WqPostVideoPlayer(
+    videoUrl: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val colors = WqTheme.colors
+    var isActivated by remember(videoUrl) { mutableStateOf(false) }
+    var isBuffering by remember(videoUrl) { mutableStateOf(false) }
+    var isFullscreen by remember(videoUrl) { mutableStateOf(false) }
+
+    if (!isActivated) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(Color(0xFF0B0E14))
+                .clickable { isActivated = true },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PlayArrow,
+                    contentDescription = "Play video",
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp),
+                )
+            }
+            Text(
+                text = "TAP TO PLAY",
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp),
+            )
+            IconButton(
+                onClick = {
+                    isActivated = true
+                    isFullscreen = true
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f)),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Fullscreen,
+                    contentDescription = "Fullscreen video",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        return
+    }
+
+    val exoPlayer = remember(videoUrl) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(videoUrl))
+            playWhenReady = true
+            prepare()
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = if (isFullscreen) null else exoPlayer
+                    useController = true
+                    setFullscreenButtonClickListener {
+                        isFullscreen = true
+                    }
+                }
+            },
+            update = { view ->
+                val targetPlayer = if (isFullscreen) null else exoPlayer
+                if (view.player !== targetPlayer) {
+                    view.player = targetPlayer
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (isBuffering && !isFullscreen) {
+            CircularProgressIndicator(
+                color = colors.accent,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(30.dp),
+            )
+        }
+        if (!isFullscreen) {
+            IconButton(
+                onClick = { isFullscreen = true },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f)),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Fullscreen,
+                    contentDescription = "Fullscreen video",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+
+    if (isFullscreen) {
+        Dialog(
+            onDismissRequest = { isFullscreen = false },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+            ),
+        ) {
+            val view = LocalView.current
+            val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+
+            DisposableEffect(dialogWindow) {
+                dialogWindow?.let { window ->
+                    window.setLayout(
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                        WindowManager.LayoutParams.MATCH_PARENT,
+                    )
+                    window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.BLACK))
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        window.attributes = window.attributes.apply {
+                            layoutInDisplayCutoutMode =
+                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
+                    }
+                    WindowCompat.setDecorFitsSystemWindows(window, false)
+                    val controller = WindowInsetsControllerCompat(window, view)
+                    controller.systemBarsBehavior =
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                }
+                onDispose {
+                    dialogWindow?.let { window ->
+                        WindowInsetsControllerCompat(window, view)
+                            .show(WindowInsetsCompat.Type.systemBars())
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center,
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            player = exoPlayer
+                            useController = true
+                            setFullscreenButtonClickListener {
+                                isFullscreen = false
+                            }
+                        }
+                    },
+                    update = { view ->
+                        if (view.player !== exoPlayer) {
+                            view.player = exoPlayer
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                if (isBuffering) {
+                    CircularProgressIndicator(
+                        color = colors.accent,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
+                IconButton(
+                    onClick = { isFullscreen = false },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .displayCutoutPadding()
+                        .padding(top = 16.dp, end = 16.dp)
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.6f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FullscreenExit,
+                        contentDescription = "Exit fullscreen",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+        }
+    }
 }

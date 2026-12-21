@@ -154,6 +154,25 @@ export const Navbar = React.memo(function Navbar() {
             <span className="sr-only">Search</span>
           </Button>
 
+          {/* Theme Toggle (Big Screen) */}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={toggleTheme}
+            className="hidden sm:flex h-9 w-9 px-0 text-slate-600 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-300 dark:hover:text-white dark:hover:bg-slate-800 cursor-pointer"
+            title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            aria-label={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          >
+            {theme === "dark" ? (
+              <Sun className="h-4 w-4 text-amber-400" />
+            ) : (
+              <Moon className="h-4 w-4 text-slate-700" />
+            )}
+            <span className="sr-only">
+              {theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            </span>
+          </Button>
+
           {/* Direct Messages */}
           <Button
             variant="ghost"

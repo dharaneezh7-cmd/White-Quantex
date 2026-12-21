@@ -20,6 +20,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
@@ -54,6 +55,9 @@ public class AuthController {
     private final UserSessionService userSessionService;
     private final EmailService emailService;
     private final OtpVerificationRepository otpVerificationRepository;
+
+    @Value("${app.features.demo-enabled:false}")
+    private boolean demoEnabled;
 
     private String generateAndSaveOtp(String email, String purpose) {
         String emailKey = email.trim().toLowerCase();
@@ -213,7 +217,7 @@ public class AuthController {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
-        if ("demo@whitequantex.com".equalsIgnoreCase(req.getEmail()) &&
+        if (demoEnabled && "demo@whitequantex.com".equalsIgnoreCase(req.getEmail()) &&
             ("demo123".equals(req.getPassword()) || "password123".equals(req.getPassword()))) {
             UserEntity demo = getOrCreateDemoUser();
             attachAuthCookie(response, demo, request);
@@ -236,6 +240,10 @@ public class AuthController {
             HttpServletRequest request,
             HttpServletResponse response
     ) {
+        if (!demoEnabled) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(ApiResponse.error("Demo login is disabled in this environment."));
+        }
         UserEntity demo = getOrCreateDemoUser();
         attachAuthCookie(response, demo, request);
         return ResponseEntity.ok(ApiResponse.success(demo, "Authenticated as Demo Investor (Alexander Vance)"));

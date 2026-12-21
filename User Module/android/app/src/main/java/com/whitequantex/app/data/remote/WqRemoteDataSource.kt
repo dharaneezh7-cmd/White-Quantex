@@ -238,11 +238,42 @@ class WqRemoteDataSource(
     override suspend fun loadStockHistory(symbol: String, range: String): List<com.whitequantex.app.data.model.StockHistoryPoint> {
         val service = spring()
         return try {
-            val res = service.stockHistory(symbol, range)
-            res.data.orEmpty()
+            val res = service.stockHistory(symbol, range.uppercase())
+            res.points.orEmpty().mapNotNull { pt ->
+                val p = pt.price ?: return@mapNotNull null
+                if (p <= 0.0) return@mapNotNull null
+                val rawTs = pt.timestamp.orEmpty()
+                val tsMillis = parseHistoryTimestampMillis(rawTs)
+                com.whitequantex.app.data.model.StockHistoryPoint(
+                    timestamp = tsMillis,
+                    timeLabel = rawTs,
+                    price = p,
+                    volume = pt.volume ?: 0L,
+                )
+            }
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private fun parseHistoryTimestampMillis(raw: String): Long {
+        if (raw.isBlank()) return 0L
+        raw.toLongOrNull()?.let { numeric ->
+            return if (numeric < 10_000_000_000L) numeric * 1000L else numeric
+        }
+        return runCatching { Instant.parse(raw).toEpochMilli() }
+            .recoverCatching {
+                java.time.LocalDateTime.parse(raw.replace(" ", "T"))
+                    .toInstant(java.time.ZoneOffset.UTC)
+                    .toEpochMilli()
+            }
+            .recoverCatching {
+                java.time.LocalDate.parse(raw)
+                    .atStartOfDay(java.time.ZoneOffset.UTC)
+                    .toInstant()
+                    .toEpochMilli()
+            }
+            .getOrDefault(0L)
     }
 
     // ── Portfolio ────────────────────────────────────────────────────────────
@@ -534,6 +565,9 @@ class WqRemoteDataSource(
             hubName = resolvedHub,
             title = resolvedTitle,
             body = resolvedBody,
+            mediaUrls = mediaUrls.orEmpty().filter { it.isNotBlank() },
+            videoUrl = videoUrl?.takeIf { it.isNotBlank() },
+            postType = postType?.takeIf { it.isNotBlank() } ?: "TEXT",
             likesCount = likesCount,
             commentsCount = commentsCount,
             timeAgo = calculatedTime,

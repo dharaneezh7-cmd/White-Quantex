@@ -273,8 +273,10 @@ class WqMainViewModel(
                 _nodeBaseUrl.value = snapshot.nodeBaseUrl
                 snapshot.darkMode?.let { _darkTheme.value = it }
             }
+            // Keep the loading screen visible until section visibility status is fetched
+            runCatching { repository.fetchSectionStatus() }
             _isInitializing.value = false
-            loadInitialData()
+            loadInitialData(fetchSections = false)
         }
     }
 
@@ -289,10 +291,12 @@ class WqMainViewModel(
         }
     }
 
-    private suspend fun loadInitialData() {
+    private suspend fun loadInitialData(fetchSections: Boolean = true) {
         _isRefreshing.value = true
         coroutineScope {
-            launch { runCatching { repository.fetchSectionStatus() } }
+            if (fetchSections) {
+                launch { runCatching { repository.fetchSectionStatus() } }
+            }
             launch {
                 val session = runCatching { repository.currentSession() }.getOrNull()
                 if (session != null && session.hasIdentity) {

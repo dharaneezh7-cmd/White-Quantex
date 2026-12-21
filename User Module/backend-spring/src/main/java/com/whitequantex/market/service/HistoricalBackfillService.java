@@ -13,11 +13,13 @@ import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.concurrent.CompletableFuture;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -40,9 +42,16 @@ public class HistoricalBackfillService {
     @Qualifier("institutionalMarketDataProvider")
     private final MarketDataProvider marketDataProvider;
 
+    @Value("${app.market.backfill-on-startup:false}")
+    private boolean backfillOnStartup;
+
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
-        backfillAllCompaniesAsync();
+        if (!backfillOnStartup) {
+            log.info("Startup 5-year market data backfill skipped (set app.market.backfill-on-startup=true to enable).");
+            return;
+        }
+        CompletableFuture.runAsync(this::backfillAllCompaniesAsync);
     }
 
     @Async

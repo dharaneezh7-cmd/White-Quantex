@@ -79,8 +79,10 @@ public class UserSessionServiceTest {
 
         UserSessionEntity session = userSessionService.createSession(testUser, sessionToken, request);
 
+        String expectedHash = UserSessionService.hashToken(sessionToken);
         assertNotNull(session);
-        assertEquals("test-session-jwt-token-xyz123", session.getSessionToken());
+        assertEquals(expectedHash, session.getSessionToken());
+        assertNotEquals(sessionToken, session.getSessionToken());
         assertTrue(session.getIsActive());
         assertEquals("Google Chrome", session.getBrowser());
         assertEquals("Windows 11 / 10", session.getOperatingSystem());
@@ -96,26 +98,34 @@ public class UserSessionServiceTest {
     @Test
     @DisplayName("Should validate active session and reject expired or nonexistent session")
     void testIsSessionActive() {
+        String activeHash = UserSessionService.hashToken(sessionToken);
+        String expiredHash = UserSessionService.hashToken("expired-token");
+        String missingHash = UserSessionService.hashToken("missing-token");
+
         UserSessionEntity activeSession = UserSessionEntity.builder()
-                .sessionToken(sessionToken)
+                .sessionToken(activeHash)
                 .isActive(true)
                 .expiresAt(Instant.now().plus(Duration.ofDays(7)))
                 .build();
 
         UserSessionEntity expiredSession = UserSessionEntity.builder()
-                .sessionToken("expired-token")
+                .sessionToken(expiredHash)
                 .isActive(true)
                 .expiresAt(Instant.now().minus(Duration.ofHours(1)))
                 .build();
 
-        when(userSessionRepository.findBySessionTokenAndIsActiveTrue(sessionToken))
+        when(userSessionRepository.findBySessionTokenAndIsActiveTrue(activeHash))
                 .thenReturn(Optional.of(activeSession));
-        when(userSessionRepository.findBySessionTokenAndIsActiveTrue("expired-token"))
+        when(userSessionRepository.findBySessionTokenAndIsActiveTrue(expiredHash))
                 .thenReturn(Optional.of(expiredSession));
-        when(userSessionRepository.findBySessionTokenAndIsActiveTrue("missing-token"))
+        when(userSessionRepository.findBySessionTokenAndIsActiveTrue(missingHash))
                 .thenReturn(Optional.empty());
 
         assertTrue(userSessionService.isSessionActive(sessionToken));
+        // Second call should hit the 15s TTL cache
+        assertTrue(userSessionService.isSessionActive(sessionToken));
+        verify(userSessionRepository, times(1)).findBySessionTokenAndIsActiveTrue(activeHash);
+
         assertFalse(userSessionService.isSessionActive("expired-token"));
         assertFalse(userSessionService.isSessionActive("missing-token"));
     }
@@ -123,9 +133,10 @@ public class UserSessionServiceTest {
     @Test
     @DisplayName("Should track user activity and update last_activity_at on session")
     void testRecordActivity() {
+        String tokenHash = UserSessionService.hashToken(sessionToken);
         UserSessionEntity session = UserSessionEntity.builder()
                 .id(UUID.randomUUID())
-                .sessionToken(sessionToken)
+                .sessionToken(tokenHash)
                 .user(testUser)
                 .isActive(true)
                 .lastActivityAt(Instant.now().minus(Duration.ofMinutes(10)))
@@ -133,7 +144,7 @@ public class UserSessionServiceTest {
                 .build();
 
         when(userRepository.findById(userId)).thenReturn(Optional.of(testUser));
-        when(userSessionRepository.findBySessionToken(sessionToken)).thenReturn(Optional.of(session));
+        when(userSessionRepository.findBySessionToken(tokenHash)).thenReturn(Optional.of(session));
 
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setRemoteAddr("127.0.0.1");
@@ -163,16 +174,23 @@ public class UserSessionServiceTest {
     @Test
     @DisplayName("Should delete user session on logout and record LOGOUT audit activity")
     void testTerminateSessionOnLogout() {
+        String tokenHash = UserSessionService.hashToken(sessionToken);
         UserSessionEntity session = UserSessionEntity.builder()
                 .id(UUID.randomUUID())
                 .user(testUser)
-                .sessionToken(sessionToken)
+                .sessionToken(tokenHash)
                 .isActive(true)
                 .ipAddress("127.0.0.1")
                 .expiresAt(Instant.now().plus(Duration.ofDays(7)))
                 .build();
 
-        when(userSessionRepository.findBySessionToken(sessionToken)).thenReturn(Optional.of(session));
+        when(userSessionRepository.findBySessionToken(tokenHash)).thenReturn(Optional.of(session));
+        when(userSessionRepository.findBySessionTokenAndIsActiveTrue(tokenHash))
+                .thenReturn(Optional.of(session))
+                .thenReturn(Optional.empty());
+
+        // Populate cache first
+        assertTrue(userSessionService.isSessionActive(sessionToken));
 
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setRequestURI("/api/auth/logout");
@@ -185,7 +203,8 @@ public class UserSessionServiceTest {
         assertEquals("LOGOUT", activityCaptor.getValue().getActivityType());
         assertEquals("User Logged Out", activityCaptor.getValue().getActivityName());
 
-        // Verify user's session was deleted from the database
+        // Verify user's session was deleted from the database and cache evicted
         verify(userSessionRepository).delete(session);
+        assertFalse(userSessionService.isSessionActive(sessionToken));
     }
 }

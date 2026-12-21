@@ -10,6 +10,7 @@ import com.whitequantex.market.dto.MarketUpdateEventDto;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -22,6 +23,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 
@@ -37,7 +39,11 @@ public class MarketPriceService {
     private final ConcurrentHashMap<String, LiveStockQuoteDto> quotes = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<SseEmitter> emitters = new CopyOnWriteArrayList<>();
     private final AtomicLong tickCounter = new AtomicLong(0);
+    private final AtomicBoolean tickInProgress = new AtomicBoolean(false);
     private final Random random = new Random();
+
+    @Value("${app.market.persist-ticks:false}")
+    private boolean persistTicks;
 
     private final DecimalFormat priceFormatter = new DecimalFormat("#,##0.00");
     private final DecimalFormat volumeFormatter = new DecimalFormat("#,###");
@@ -121,8 +127,19 @@ public class MarketPriceService {
                 .build();
     }
 
-    @Scheduled(fixedRate = 2200)
+    @Scheduled(fixedDelayString = "${app.market.tick-delay-ms:15000}")
     public void tickMarketPrices() {
+        if (!tickInProgress.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            tickMarketPricesInternal();
+        } finally {
+            tickInProgress.set(false);
+        }
+    }
+
+    private void tickMarketPricesInternal() {
         if (quotes.isEmpty()) {
             seedInitialQuotes();
             if (quotes.isEmpty()) return;
@@ -193,11 +210,13 @@ public class MarketPriceService {
                 quotes.put(ticker, updated);
                 updatedQuotes.put(ticker, updated);
 
-                // Persist accepted price update permanently into PostgreSQL
-                try {
-                    priceIngestionService.ingestPriceUpdate(updated, "INSTITUTIONAL_WQX", "TICK-" + tick + "-" + ticker);
-                } catch (Exception e) {
-                    log.error("Failed to persist tick into database for ticker: {}", ticker, e);
+                // Persist accepted price update into PostgreSQL only when explicitly enabled
+                if (persistTicks) {
+                    try {
+                        priceIngestionService.ingestPriceUpdate(updated, "INSTITUTIONAL_WQX", "TICK-" + tick + "-" + ticker);
+                    } catch (Exception e) {
+                        log.error("Failed to persist tick into database for ticker: {}", ticker, e);
+                    }
                 }
             }
         }

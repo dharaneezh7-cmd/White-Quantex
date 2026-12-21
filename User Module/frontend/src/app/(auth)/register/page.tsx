@@ -200,13 +200,6 @@ export default function RegisterPage() {
           </p>
         </div>
 
-        {/* Error */}
-        {error && (
-          <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs font-semibold text-rose-400">
-            {error}
-          </div>
-        )}
-
         {/* Registration Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Full Name */}
@@ -465,6 +458,13 @@ export default function RegisterPage() {
               </span>
             </label>
           </div>
+
+          {/* Error */}
+          {error && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-xs font-semibold text-rose-400">
+              {error}
+            </div>
+          )}
 
           {/* Submit */}
           <button

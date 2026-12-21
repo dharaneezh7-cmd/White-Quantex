@@ -1,11 +1,20 @@
 server:
-  port: 8080
+  port: ${PORT:8080}
+  shutdown: graceful
+  compression:
+    enabled: true
+    min-response-size: 1024
   servlet:
     context-path: /
 
 spring:
+  threads:
+    virtual:
+      enabled: true
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
   config:
-    import: optional:file:.env[.properties]
+    import: optional:file:.env[.properties],optional:file:User Module/backend-spring/.env[.properties]
   application:
     name: white-quantex-financial-backend
   datasource:
@@ -13,11 +22,26 @@ spring:
     driver-class-name: ${SPRING_DATASOURCE_DRIVER:org.postgresql.Driver}
     username: ${SPRING_DATASOURCE_USERNAME}
     password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      pool-name: wq-user-pool
+      minimum-idle: ${DB_POOL_MIN_IDLE:1}
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:5}
+      connection-timeout: 30000
+      idle-timeout: 300000
+      max-lifetime: 600000
+      keepalive-time: 120000
+      data-source-properties:
+        prepareThreshold: 0
+        reWriteBatchedInserts: true
+        tcpKeepAlive: true
+        connectTimeout: 15
+        socketTimeout: 30
   flyway:
     enabled: ${SPRING_FLYWAY_ENABLED:true}
     baseline-on-migrate: ${SPRING_FLYWAY_BASELINE_ON_MIGRATE:true}
     locations: ${SPRING_FLYWAY_LOCATIONS:classpath:db/migration}
   jpa:
+    open-in-view: false
     hibernate:
       ddl-auto: ${SPRING_JPA_HIBERNATE_DDL_AUTO:validate}
     show-sql: ${SPRING_JPA_SHOW_SQL:false}
@@ -44,8 +68,12 @@ management:
   endpoint:
     health:
       show-details: when_authorized
+      probes:
+        enabled: true
 
 app:
+  features:
+    demo-enabled: ${DEMO_LOGIN_ENABLED:false}
   jwt:
     secret: ${JWT_SECRET}
     expiration: ${JWT_EXPIRATION:86400000}

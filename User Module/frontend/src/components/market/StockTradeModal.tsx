@@ -164,9 +164,10 @@ export function StockTradeModal({
   const [quantity, setQuantity] = useState<string>("1")
   const [quote, setQuote] = useState<LiveIndianStockQuote | null>(null)
   const [details, setDetails] = useState<StockDetailsResponse | null>(null)
-  const [range, setRange] = useState<"1D" | "1W" | "1M" | "1Y" | "5Y">("1M")
+  const [range, setRange] = useState<"1D" | "1W" | "1M" | "1Y" | "5Y" | "ALL">("1M")
   const [historyPoints, setHistoryPoints] = useState<HistoryPoint[]>([])
   const [historySource, setHistorySource] = useState<string>("")
+  const [allTimePoints, setAllTimePoints] = useState<HistoryPoint[]>([])
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
   const [isLoadingQuote, setIsLoadingQuote] = useState(true)
@@ -227,8 +228,12 @@ export function StockTradeModal({
       .get(`/stocks/history?symbol=${encodeURIComponent(symbol)}&range=${range}`)
       .then((res) => {
         if (!active) return
-        setHistoryPoints(res.data?.points || [])
+        const pts: HistoryPoint[] = res.data?.points || []
+        setHistoryPoints(pts)
         setHistorySource(res.data?.source || "")
+        if (range === "ALL") {
+          setAllTimePoints(pts)
+        }
       })
       .catch(() => {
         if (active) setHistoryPoints([])
@@ -240,6 +245,22 @@ export function StockTradeModal({
       active = false
     }
   }, [symbol, range])
+
+  useEffect(() => {
+    let active = true
+    springApi
+      .get(`/stocks/history?symbol=${encodeURIComponent(symbol)}&range=ALL`)
+      .then((res) => {
+        if (!active) return
+        setAllTimePoints(res.data?.points || [])
+      })
+      .catch(() => {
+        if (active) setAllTimePoints([])
+      })
+    return () => {
+      active = false
+    }
+  }, [symbol])
 
   const isIndianTradable = useMemo(() => {
     if (!quote) return symbol.endsWith(".NS") || symbol.endsWith(".BO")
@@ -383,6 +404,17 @@ export function StockTradeModal({
     }
   }, [hoveredPoint, startHistPrice, range, historyPoints, livePrice, quote])
 
+  const allTimeGrowth = useMemo(() => {
+    if (allTimePoints.length < 2) return null
+    const first = allTimePoints[0].price
+    const last = livePrice > 0 ? livePrice : allTimePoints[allTimePoints.length - 1].price
+    if (first <= 0) return null
+    const diff = last - first
+    const pct = (diff / first) * 100
+    const startYear = new Date(allTimePoints[0].timestamp).getFullYear()
+    return { diff, pct, startYear: Number.isFinite(startYear) ? startYear : null }
+  }, [allTimePoints, livePrice])
+
   const isPos = displayChange >= 0
   const strokeColor = isPos ? "#00d09c" : "#f43f5e"
 
@@ -488,7 +520,7 @@ export function StockTradeModal({
               </div>
 
               <div className="flex items-center gap-1 bg-white dark:bg-zinc-950 p-1 rounded-xl border border-slate-200 dark:border-zinc-800">
-                {(["1D", "1W", "1M", "1Y", "5Y"] as const).map((r) => (
+                {(["1D", "1W", "1M", "1Y", "5Y", "ALL"] as const).map((r) => (
                   <button
                     key={r}
                     type="button"
@@ -590,13 +622,18 @@ export function StockTradeModal({
                   }}
                 >
                   <div className="font-bold">
-                    {formatInr(hoveredPoint.price)}{" "}
+                    {quote?.currency === "USD" ? `$${hoveredPoint.price.toFixed(2)}` : formatInr(hoveredPoint.price)}{" "}
                     <span className={hoveredPoint.price >= startHistPrice ? "text-[#00d09c]" : "text-rose-400"}>
                       ({startHistPrice > 0 ? (((hoveredPoint.price - startHistPrice) / startHistPrice) * 100).toFixed(2) : "0.00"}%)
                     </span>
                   </div>
                   <div className="text-[10px] text-zinc-400">
-                    {new Date(hoveredPoint.timestamp).toLocaleString()}
+                    {new Date(hoveredPoint.timestamp).toLocaleString(
+                      undefined,
+                      range === "1D" || range === "1W"
+                        ? { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }
+                        : { day: "2-digit", month: "short", year: "numeric" }
+                    )}
                   </div>
                 </div>
               )}
@@ -608,6 +645,15 @@ export function StockTradeModal({
                 <div>Day Low: <strong className="text-slate-900 dark:text-white">{formatInr(quote.low)}</strong></div>
                 <div>Day High: <strong className="text-slate-900 dark:text-white">{formatInr(quote.high)}</strong></div>
                 <div>Vol: <strong className="text-slate-900 dark:text-white">{quote.volume.toLocaleString()}</strong></div>
+                {allTimeGrowth && (
+                  <div>
+                    All-Time{allTimeGrowth.startYear ? ` (since ${allTimeGrowth.startYear})` : ""}:{" "}
+                    <strong className={allTimeGrowth.diff >= 0 ? "text-emerald-500" : "text-rose-500"}>
+                      {allTimeGrowth.diff >= 0 ? "+" : ""}
+                      {allTimeGrowth.pct.toFixed(2)}%
+                    </strong>
+                  </div>
+                )}
                 <div>
                   Series: <strong className="text-emerald-500">{historySource === "TWELVEDATA" ? "Twelve Data API" : "Yahoo Finance"}</strong>
                 </div>

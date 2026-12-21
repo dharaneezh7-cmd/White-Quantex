@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -41,14 +42,23 @@ public class SecurityConfig {
             "/api/auth/verify-email"
     };
 
+    private static final String[] PUBLIC_HEALTH_ENDPOINTS = {
+            "/actuator/health/liveness",
+            "/actuator/health/readiness"
+    };
+
     private static final String[] PUBLIC_READ_ENDPOINTS = {
-            "/actuator/health/**",
+            "/api/sections/status",
             "/api/markets/**",
             "/api/market/**",
+            "/api/stocks/**",
             "/api/v1/market-data/**",
             "/api/explore/overview",
             "/api/explore/companies/**",
-            "/api/companies/**",
+            "/api/companies/**"
+    };
+
+    private static final String[] OPENAPI_ENDPOINTS = {
             "/v3/api-docs/**",
             "/swagger-ui/**",
             "/swagger-ui.html"
@@ -58,6 +68,9 @@ public class SecurityConfig {
 
     @Value("${app.cors.allowed-origins:http://localhost:7000}")
     private String allowedOriginsConfig;
+
+    @Value("${springdoc.api-docs.enabled:true}")
+    private boolean openApiEnabled;
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
@@ -77,12 +90,17 @@ public class SecurityConfig {
             .exceptionHandling(ex -> ex
                 .authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED))
             )
-            .authorizeHttpRequests(auth -> auth
-                .requestMatchers(PUBLIC_AUTH_ENDPOINTS).permitAll()
-                .requestMatchers(PUBLIC_READ_ENDPOINTS).permitAll()
-                .requestMatchers("/api/admin/**", "/api/kyc/admin/**", "/actuator/**").hasRole("ADMIN")
-                .anyRequest().authenticated()
-            )
+            .authorizeHttpRequests(auth -> {
+                auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                    .requestMatchers(HttpMethod.GET, PUBLIC_HEALTH_ENDPOINTS).permitAll()
+                    .requestMatchers(PUBLIC_AUTH_ENDPOINTS).permitAll()
+                    .requestMatchers(HttpMethod.GET, PUBLIC_READ_ENDPOINTS).permitAll();
+                if (openApiEnabled) {
+                    auth.requestMatchers(HttpMethod.GET, OPENAPI_ENDPOINTS).permitAll();
+                }
+                auth.requestMatchers("/api/admin/**", "/api/kyc/admin/**", "/actuator/**").hasRole("ADMIN")
+                    .anyRequest().authenticated();
+            })
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

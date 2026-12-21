@@ -92,7 +92,7 @@ private val benchmarkIndices = listOf(
     BenchmarkIndex("NIFTY IT", "42,150.30", 1.45),
 )
 
-private val timeframes = listOf("1D", "1W", "1M", "1Y", "5Y")
+private val timeframes = listOf("1D", "1W", "1M", "1Y", "5Y", "ALL")
 
 @Composable
 fun StockDetailScreen(
@@ -266,7 +266,7 @@ private fun TopMarketIndicesStrip(indices: List<BenchmarkIndex>) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF09090B))
+            .background(colors.surface)
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -332,8 +332,8 @@ private fun NavigationCashHeaderRow(
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xFF09090B))
-                .border(1.dp, Color(0xFF1E1E2D), RoundedCornerShape(999.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.border, RoundedCornerShape(999.dp))
                 .clickable { onBack() }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
@@ -403,8 +403,8 @@ private fun MainStockChartCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF09090B))
-            .border(1.dp, Color(0xFF1E1E2D), RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
             .padding(16.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -431,7 +431,7 @@ private fun MainStockChartCard(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF1E1E2D))
+                                .background(colors.elevated)
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                         ) {
                             Text(
@@ -487,10 +487,10 @@ private fun MainStockChartCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (isWatchlisted) Color(0xFF00D09C).copy(alpha = 0.15f) else Color(0xFF1E1E2D))
+                        .background(if (isWatchlisted) Color(0xFF00D09C).copy(alpha = 0.15f) else colors.elevated)
                         .border(
                             1.dp,
-                            if (isWatchlisted) Color(0xFF00D09C).copy(alpha = 0.4f) else Color(0xFF1E1E2D),
+                            if (isWatchlisted) Color(0xFF00D09C).copy(alpha = 0.4f) else colors.border,
                             RoundedCornerShape(999.dp),
                         )
                         .clickable { onToggleWatchlist() }
@@ -555,7 +555,8 @@ private fun MainStockChartCard(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF1E1E2D))
+                        .background(colors.elevated)
+                        .horizontalScroll(rememberScrollState())
                         .padding(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -566,12 +567,12 @@ private fun MainStockChartCard(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (selected) Color.White else Color.Transparent)
                                 .clickable { onSelectTimeframe(tf) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                         ) {
                             Text(
                                 text = tf,
                                 color = if (selected) Color.Black else colors.muted,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             )
                         }
@@ -588,7 +589,7 @@ private fun MainStockChartCard(
                 currencySymbol = if (quote.currency == "USD") "$" else "₹",
             )
 
-            HorizontalDivider(color = Color(0xFF1E1E2D), thickness = 1.dp)
+            HorizontalDivider(color = colors.border, thickness = 1.dp)
 
             // OHLCV Footer Strip
             OHLCVFooterStrip(quote = quote)
@@ -721,7 +722,7 @@ private fun InteractiveAreaChartCanvas(
                         gridLevels.forEach { priceVal ->
                             val yPos = y(priceVal)
                             drawLine(
-                                color = Color(0xFF1E1E2D),
+                                color = colors.border,
                                 start = Offset(0f, yPos),
                                 end = Offset(width, yPos),
                                 pathEffect = dashEffect,
@@ -799,7 +800,7 @@ private fun InteractiveAreaChartCanvas(
             val point = historyPoints[idx]
             val dateStr = remember(point.timestamp) {
                 if (point.timestamp > 0) {
-                    SimpleDateFormat("dd MMM, hh:mm a", Locale.US).format(Date(point.timestamp))
+                    SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.US).format(Date(point.timestamp))
                 } else {
                     "Live Telemetry"
                 }
@@ -809,7 +810,7 @@ private fun InteractiveAreaChartCanvas(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF1E1E2D))
+                    .background(colors.surface)
                     .border(1.dp, chartColor.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
@@ -819,7 +820,7 @@ private fun InteractiveAreaChartCanvas(
                 ) {
                     Text(
                         text = formatMoney(point.price, currencySymbol),
-                        color = Color.White,
+                        color = colors.fg,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                     )
@@ -897,8 +898,8 @@ private fun OrderBookAndStrengthSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF09090B))
-                .border(1.dp, Color(0xFF1E1E2D), RoundedCornerShape(16.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.border, RoundedCornerShape(16.dp))
                 .padding(16.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -922,7 +923,7 @@ private fun OrderBookAndStrengthSection(
                     )
                 }
 
-                HorizontalDivider(color = Color(0xFF1E1E2D), thickness = 1.dp)
+                HorizontalDivider(color = colors.border, thickness = 1.dp)
 
                 // Table Header
                 Row(
@@ -1010,8 +1011,8 @@ private fun OrderBookAndStrengthSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF09090B))
-                .border(1.dp, Color(0xFF1E1E2D), RoundedCornerShape(16.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.border, RoundedCornerShape(16.dp))
                 .padding(16.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1050,7 +1051,7 @@ private fun OrderBookAndStrengthSection(
                         .fillMaxWidth()
                         .height(10.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFF1E1E2D)),
+                        .background(colors.elevated),
                 ) {
                     Box(
                         modifier = Modifier
@@ -1108,8 +1109,8 @@ private fun FiftyTwoWeekRangeBar(quote: StockQuote) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF09090B))
-            .border(1.dp, Color(0xFF1E1E2D), RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
             .padding(14.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1139,7 +1140,7 @@ private fun FiftyTwoWeekRangeBar(quote: StockQuote) {
                     .fillMaxWidth()
                     .height(8.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xFF1E1E2D)),
+                    .background(colors.elevated),
             ) {
                 Box(
                     modifier = Modifier
@@ -1278,8 +1279,8 @@ private fun FinancialFundamentalsCard(quote: StockQuote) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF09090B))
-            .border(1.dp, Color(0xFF1E1E2D), RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
             .padding(16.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1302,7 +1303,7 @@ private fun FinancialFundamentalsCard(quote: StockQuote) {
                 )
             }
 
-            HorizontalDivider(color = Color(0xFF1E1E2D), thickness = 1.dp)
+            HorizontalDivider(color = colors.border, thickness = 1.dp)
 
             val chunks = items.chunked(2)
             chunks.forEach { rowItems ->
@@ -1361,8 +1362,8 @@ private fun CompanyProfileCard(quote: StockQuote) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF09090B))
-            .border(1.dp, Color(0xFF1E1E2D), RoundedCornerShape(16.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
             .padding(16.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1385,7 +1386,7 @@ private fun CompanyProfileCard(quote: StockQuote) {
                 )
             }
 
-            HorizontalDivider(color = Color(0xFF1E1E2D), thickness = 1.dp)
+            HorizontalDivider(color = colors.border, thickness = 1.dp)
 
             Text(
                 text = descriptionText,
@@ -1395,7 +1396,7 @@ private fun CompanyProfileCard(quote: StockQuote) {
                 fontWeight = FontWeight.Normal,
             )
 
-            HorizontalDivider(color = Color(0xFF1E1E2D), thickness = 1.dp)
+            HorizontalDivider(color = colors.border, thickness = 1.dp)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

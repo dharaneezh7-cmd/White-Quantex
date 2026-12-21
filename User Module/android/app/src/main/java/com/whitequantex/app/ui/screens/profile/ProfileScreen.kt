@@ -28,10 +28,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Security
@@ -182,6 +184,8 @@ fun ProfileScreen(
                 )
                 else -> ProfileOverviewTab(
                     user = effectiveUser,
+                    isDark = colors.isDark,
+                    onToggleDarkMode = viewModel::toggleDarkMode,
                     onNavigateDashboard = onNavigateDashboard,
                     onNavigateSettings = onNavigateSettings,
                     onSignOut = {
@@ -401,6 +405,8 @@ private fun ProfileHeroCard(
 @Composable
 private fun ProfileOverviewTab(
     user: UserProfileData,
+    isDark: Boolean,
+    onToggleDarkMode: () -> Unit,
     onNavigateDashboard: () -> Unit,
     onNavigateSettings: () -> Unit,
     onSignOut: () -> Unit,
@@ -453,6 +459,14 @@ private fun ProfileOverviewTab(
                 title = "Settings & Connections",
                 subtitle = "Devtunnels backend URLs, theme & parameters",
                 onClick = onNavigateSettings,
+            )
+            HorizontalDivider(color = colors.border, thickness = 1.dp)
+
+            ActionRowItem(
+                icon = if (isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                title = if (isDark) "Light Mode" else "Dark Mode",
+                subtitle = "Switch between light and dark appearance",
+                onClick = onToggleDarkMode,
             )
             HorizontalDivider(color = colors.border, thickness = 1.dp)
 

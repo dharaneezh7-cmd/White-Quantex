@@ -123,8 +123,8 @@ class MarketPriceStore {
     if (typeof window === "undefined") return
 
     try {
-      // Connect through Vite proxy /api/spring/market/stream
-      const sseUrl = "/api/spring/market/stream"
+      const springBase = import.meta.env.VITE_SPRING_BASE_URL || "/api/spring"
+      const sseUrl = `${springBase}/market/stream`
       this.eventSource = new EventSource(sseUrl)
 
       this.eventSource.addEventListener("open", () => {

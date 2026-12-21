@@ -4,6 +4,8 @@
   "outputDirectory": "build/client",
   "installCommand": "npm ci",
   "rewrites": [
+    { "source": "/api/node/(.*)", "destination": "https://white-quantex-node.onrender.com/api/$1" },
+    { "source": "/api/spring/(.*)", "destination": "https://white-quantex-spring.onrender.com/api/$1" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

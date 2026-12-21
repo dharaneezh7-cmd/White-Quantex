@@ -26,6 +26,13 @@ const attachUserContext = (config: any) => {
       const saved = localStorage.getItem("wq_user_session")
       if (saved) {
         const user = JSON.parse(saved)
+        const token = user?.token || user?.accessToken
+        if (token) {
+          config.headers = config.headers || {}
+          if (!config.headers["Authorization"]) {
+            config.headers["Authorization"] = `Bearer ${token}`
+          }
+        }
         const userId = user?.id || user?.wqUserId
         if (userId) {
           config.headers = config.headers || {}
@@ -69,38 +76,29 @@ springApi.interceptors.request.use(attachUserContext)
 nodeApi.interceptors.request.use(attachUserContext)
 
 // Global Response Interceptors for Error Handling
-springApi.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      // Session expired or unauthorized
-      if (typeof window !== "undefined") {
-        try {
-          localStorage.setItem("wq_logged_out", "true")
-          localStorage.removeItem("wq_user_session")
-          localStorage.removeItem("wq_user_profile")
-          localStorage.removeItem("wq_active_session")
-        } catch {}
-      }
-    }
-    return Promise.reject(error)
-  }
-)
+// Only clear local session on explicit auth-session endpoints so a single 401
+// from a background query or secondary service (e.g. Node notifications before
+// JWT_SECRET sync) does not silently sign the user out on refresh.
+const isAuthSessionEndpoint = (url?: string) => {
+  if (!url) return false
+  return /\/auth\/(me|refresh|session)\b/i.test(url)
+}
 
-nodeApi.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      // Session expired or unauthorized
-      if (typeof window !== "undefined") {
-        try {
-          localStorage.setItem("wq_logged_out", "true")
-          localStorage.removeItem("wq_user_session")
-          localStorage.removeItem("wq_user_profile")
-          localStorage.removeItem("wq_active_session")
-        } catch {}
-      }
-    }
-    return Promise.reject(error)
+const clearLocalSessionIfExpired = (error: any) => {
+  if (
+    error.response?.status === 401 &&
+    typeof window !== "undefined" &&
+    isAuthSessionEndpoint(error.config?.url)
+  ) {
+    try {
+      localStorage.setItem("wq_logged_out", "true")
+      localStorage.removeItem("wq_user_session")
+      localStorage.removeItem("wq_user_profile")
+      localStorage.removeItem("wq_active_session")
+    } catch {}
   }
-)
+  return Promise.reject(error)
+}
+
+springApi.interceptors.response.use((response) => response, clearLocalSessionIfExpired)
+nodeApi.interceptors.response.use((response) => response, clearLocalSessionIfExpired)

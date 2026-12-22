@@ -14,3 +14,7 @@ management:
 app:
   features:
     demo-enabled: false
+  keep-alive:
+    enabled: ${KEEP_ALIVE_ENABLED:true}
+    node-url: ${NODE_BACKEND_URL:https://white-quantex-node.onrender.com}
+    interval-ms: ${KEEP_ALIVE_INTERVAL_MS:600000}

@@ -24,12 +24,17 @@ async function startServer() {
 
   const io = initSocketIO(server)
 
+  const keepAliveTimer = startKeepAlive()
+
   server.listen(PORT, "0.0.0.0", 4096, () => {
     console.log(`[Node Backend] Running on http://127.0.0.1:${PORT} with Socket.IO enabled`)
   })
 
   const shutdown = (signal) => {
     console.log(`[Node Backend] Received ${signal}, shutting down gracefully...`)
+    if (keepAliveTimer) {
+      clearInterval(keepAliveTimer)
+    }
     if (io && typeof io.close === "function") {
       io.close()
     }
@@ -44,6 +49,38 @@ async function startServer() {
 
   process.on("SIGTERM", () => shutdown("SIGTERM"))
   process.on("SIGINT", () => shutdown("SIGINT"))
+}
+
+function startKeepAlive() {
+  const springUrl = (process.env.SPRING_BOOT_URL || "").trim().replace(/\/+$/, "")
+  const explicit = process.env.KEEP_ALIVE_ENABLED
+  const enabled =
+    explicit === "true" ||
+    (explicit !== "false" && process.env.NODE_ENV === "production" && springUrl.startsWith("https://"))
+
+  if (!enabled || !springUrl) {
+    return null
+  }
+
+  const intervalMs = Math.max(60_000, Number(process.env.KEEP_ALIVE_INTERVAL_MS) || 10 * 60 * 1000)
+  const targetUrl = `${springUrl}/actuator/health/readiness`
+
+  const ping = async () => {
+    try {
+      const res = await fetch(targetUrl, {
+        method: "GET",
+        signal: AbortSignal.timeout(15_000),
+      })
+      console.log(`[KeepAlive] Pinged ${targetUrl} -> HTTP ${res.status}`)
+    } catch (err) {
+      console.warn(`[KeepAlive] Ping to ${targetUrl} failed: ${err.message}`)
+    }
+  }
+
+  const timer = setInterval(ping, intervalMs)
+  timer.unref()
+  console.log(`[KeepAlive] Enabled: pinging ${targetUrl} every ${Math.round(intervalMs / 60_000)}m`)
+  return timer
 }
 
 startServer()

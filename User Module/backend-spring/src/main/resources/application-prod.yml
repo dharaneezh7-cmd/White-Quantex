@@ -1,3 +1,22 @@
+spring:
+  main:
+    lazy-initialization: true
+    banner-mode: "off"
+  jmx:
+    enabled: false
+  data:
+    jpa:
+      repositories:
+        bootstrap-mode: lazy
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    properties:
+      hibernate:
+        temp:
+          use_jdbc_metadata_defaults: false
+        boot:
+          allow_jdbc_metadata_access: false
+
 springdoc:
   api-docs:
     enabled: false

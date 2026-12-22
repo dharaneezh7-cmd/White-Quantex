@@ -10,6 +10,17 @@ import {
   RecordActivityRequest,
 } from "@/types"
 
+const attachBearerFromHeader = (user: WqUser, headers?: Record<string, any>): WqUser => {
+  const authHeader = headers?.authorization || headers?.Authorization
+  if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
+    const token = authHeader.slice(7).trim()
+    if (token) {
+      return { ...user, token } as WqUser
+    }
+  }
+  return user
+}
+
 export const authService = {
   async getCurrentUser(): Promise<WqUser> {
     const res = await springApi.get<ApiResponse<WqUser>>("/auth/me")
@@ -23,13 +34,13 @@ export const authService = {
 
   async login(credentials: LoginRequest): Promise<WqUser> {
     const res = await springApi.post<ApiResponse<WqUser>>("/auth/login", credentials)
-    return res.data.data
+    return attachBearerFromHeader(res.data.data, res.headers as Record<string, any>)
   },
 
   async demoLogin(): Promise<WqUser> {
     try {
       const res = await springApi.post<ApiResponse<WqUser>>("/auth/demo-login")
-      return res.data.data
+      return attachBearerFromHeader(res.data.data, res.headers as Record<string, any>)
     } catch {
       return this.login({ email: "demo@whitequantex.com", password: "demo123" })
     }
@@ -37,7 +48,7 @@ export const authService = {
 
   async register(data: RegisterRequest): Promise<WqUser> {
     const res = await springApi.post<ApiResponse<WqUser>>("/auth/register", data)
-    return res.data.data
+    return attachBearerFromHeader(res.data.data, res.headers as Record<string, any>)
   },
 
   async logout(): Promise<void> {
@@ -52,8 +63,12 @@ export const authService = {
     try {
       const res = await springApi.get<ApiResponse<UserSession>>("/auth/session")
       return res.data.data
-    } catch {
-      return null
+    } catch (err: any) {
+      const status = err?.response?.status
+      if (status === 401 || status === 403) {
+        return null
+      }
+      throw err
     }
   },
 

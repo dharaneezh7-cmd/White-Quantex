@@ -74,16 +74,24 @@ public class AuthController {
         return otp;
     }
 
+    private boolean isHttpsRequest(HttpServletRequest request) {
+        if (request == null) return false;
+        if (request.isSecure()) return true;
+        String forwardedProto = request.getHeader("X-Forwarded-Proto");
+        return forwardedProto != null && forwardedProto.toLowerCase().contains("https");
+    }
+
     private String attachAuthCookie(HttpServletResponse response, UserEntity user, HttpServletRequest request) {
         String token = jwtTokenService.generateToken(user.getId(), user.getEmail(), user.getPrimaryRole());
         
         // Track and persist active session in the database
         userSessionService.createSession(user, token, request);
 
+        boolean isHttps = isHttpsRequest(request);
         ResponseCookie cookie = ResponseCookie.from("wq_auth_token", token)
                 .httpOnly(true)
-                .secure(false) // Set to true in TLS/HTTPS environments; false in localhost development
-                .sameSite("Strict")
+                .secure(isHttps)
+                .sameSite(isHttps ? "None" : "Lax")
                 .path("/")
                 .maxAge(Duration.ofDays(7))
                 .build();
@@ -92,11 +100,12 @@ public class AuthController {
         return token;
     }
 
-    private void clearAuthCookie(HttpServletResponse response) {
+    private void clearAuthCookie(HttpServletResponse response, HttpServletRequest request) {
+        boolean isHttps = isHttpsRequest(request);
         ResponseCookie cookie = ResponseCookie.from("wq_auth_token", "")
                 .httpOnly(true)
-                .secure(false)
-                .sameSite("Strict")
+                .secure(isHttps)
+                .sameSite(isHttps ? "None" : "Lax")
                 .path("/")
                 .maxAge(0)
                 .build();
@@ -464,7 +473,7 @@ public class AuthController {
         }
 
         // Wipe the cookie and security context
-        clearAuthCookie(response);
+        clearAuthCookie(response, request);
         SecurityContextHolder.clearContext();
 
         return ResponseEntity.ok(ApiResponse.success(null, "Logged out successfully and user session deleted."));
